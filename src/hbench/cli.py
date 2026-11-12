@@ -89,6 +89,21 @@ def report(config: str = ConfigOpt) -> None:
 
 
 @app.command()
+def seeds(
+    config: list[str] = typer.Option(..., "--config", "-c", help="One experiment YAML per seed (repeatable)"),
+    out: Optional[str] = typer.Option(None, help="Output directory (default: <output_dir>/<run_id of the lowest seed>_seeds)"),
+) -> None:
+    """Mean ± std over seeds of the per-run results (D91)."""
+    from pathlib import Path
+
+    from hbench.stages import seeds as st
+
+    cfgs = [load_config(c) for c in config]
+    first = min(cfgs, key=lambda c: c.seed)
+    print(st.run(cfgs, Path(out) if out else first.run_dir.parent / f"{first.run_id}_seeds"))
+
+
+@app.command()
 def parity(
     config: str = ConfigOpt,
     method: str = typer.Option(..., help="lapeigvals | icr_probe | charm"),

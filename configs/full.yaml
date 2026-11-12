@@ -67,3 +67,13 @@ detectors:
   - {name: icr_feat+saplma_mlp}
   - {name: hidden_feat+pca_lr}
   - {name: hidden_feat+icr_mlp}
+  # Same 3 × 3 grid with the classifier hyperparameters tuned in the inner CV (D90).
+  - {name: lapeigvals_feat+pca_lr+tuned}
+  - {name: lapeigvals_feat+icr_mlp+tuned}
+  - {name: lapeigvals_feat+saplma_mlp+tuned}
+  - {name: icr_feat+pca_lr+tuned}
+  - {name: icr_feat+icr_mlp+tuned}
+  - {name: icr_feat+saplma_mlp+tuned}
+  - {name: hidden_feat+pca_lr+tuned}
+  - {name: hidden_feat+icr_mlp+tuned}
+  - {name: hidden_feat+saplma_mlp+tuned}

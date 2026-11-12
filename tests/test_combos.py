@@ -39,6 +39,11 @@ def test_diagonal_equals_published():
 def test_registry_and_off_diagonal_run():
     from hbench.pool.registry import REGISTRY, resolve_grid
 
+    tuned = sorted(n for n, s in REGISTRY.items() if s.group == "tuned")
+    assert len(tuned) == 9 and all(n.endswith("+tuned") for n in tuned)
+    g = resolve_grid(REGISTRY["hidden_feat+icr_mlp+tuned"], {}, n_layers=4)
+    assert g["layer"] == [0, 1, 2, 3] and 5e-4 in g["lr"] and 50 in g["epochs"]
+    assert 512 in resolve_grid(REGISTRY["icr_feat+pca_lr+tuned"], {}, n_layers=6)["pca_dim"]
     cross = sorted(n for n, s in REGISTRY.items() if s.group == "cross")
     assert cross == sorted([
         "lapeigvals_feat+icr_mlp", "lapeigvals_feat+saplma_mlp", "icr_feat+pca_lr",
@@ -68,3 +73,35 @@ def test_cross_section(tmp_path):
     assert np.isnan(mat.loc["lapeigvals_feat", "icr_mlp"])  # not evaluated → empty cell
     assert r"\textbf{" in (tmp_path / "cross_mcc.tex").read_text()
     assert cross_section(pd.DataFrame(rows[:6]), [("g", "a")], tmp_path) == []  # no combination → no section
+
+
+def test_tuned_head_params_reach_the_classifier():
+    """Tuned variants at the published values give the untuned predictions; other values change them."""
+    from hbench.pool.combos import ComboClassifier, _views
+
+    v = _views()
+    X, y = _data((4, 16))
+    base = ComboClassifier(v["hidden_feat"], "saplma_mlp", seed=0, layer=1).fit(X, y).predict_proba(X)
+    same = ComboClassifier(v["hidden_feat"], "saplma_mlp", seed=0, layer=1, lr=1e-3, epochs=5).fit(X, y).predict_proba(X)
+    other = ComboClassifier(v["hidden_feat"], "saplma_mlp", seed=0, layer=1, lr=1e-2, epochs=20).fit(X, y).predict_proba(X)
+    np.testing.assert_array_equal(base, same)
+    assert not np.allclose(base, other)
+    c = ComboClassifier(v["hidden_feat"], "pca_lr", seed=0, layer=1, pca_dim=8).fit(X, y)
+    assert c.h.m.model.named_steps["pca"].n_components == 8
+    c = ComboClassifier(v["icr_feat"], "icr_mlp", seed=0, lr=1e-3, epochs=25)
+    assert c.head_params == {"lr": 1e-3, "epochs": 25} and c.view_params == {}
+
+
+def test_tuned_section(tmp_path):
+    from hbench.stages.report import cross_section
+
+    dets = ["lapeigvals", "icr_probe", "icr_feat+pca_lr", "icr_feat+pca_lr+tuned", "icr_feat+icr_mlp+tuned"]
+    rows = [{"detector": d, "generator": "g", "dataset": "a", "fold": f, "auroc": 0.6 + 0.05 * i, "mcc": 0.2}
+            for i, d in enumerate(dets) for f in range(3)]
+    m = pd.DataFrame(rows)
+    untuned = "\n".join(cross_section(m, [("g", "a")], tmp_path))
+    tuned = "\n".join(cross_section(m, [("g", "a")], tmp_path, tuned=True))
+    assert "tuned classifiers" not in untuned and "+tuned" not in untuned
+    assert "## Feature × classifier grid, tuned classifiers" in tuned and "icr_feat × icr_mlp †" in tuned
+    mat = pd.read_csv(tmp_path / "tuned_grid_auroc_matrix.csv", index_col=0)
+    assert mat.loc["icr_feat", "pca_lr"] == pytest.approx(0.6 + 0.05 * 3)

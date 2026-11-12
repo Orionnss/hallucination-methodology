@@ -1,4 +1,4 @@
-"""Feature × classifier cross-product (DECISIONS.md D89).
+"""Feature × classifier cross-product (DECISIONS.md D89) and its tuned variants (D90).
 
 A combination = a *view* of one stored feature (the feature-specific selection that each published
 method does before its classifier) followed by a *head* (the classifier of a published method, run
@@ -73,13 +73,13 @@ def _views() -> dict[str, View]:
 
 
 class _PcaLR:
-    def __init__(self, seed: int):
-        self.seed = seed
+    def __init__(self, seed: int, pca_dim: int = 512):
+        self.seed, self.pca_dim = seed, pca_dim
 
     def fit(self, Z, y):
         from hbench.pool.methods.lapeigvals import LapEigvalsLR
 
-        self.m = LapEigvalsLR(k=Z.shape[1], layer="all", seed=self.seed).fit(Z[:, None, None, :], y)
+        self.m = LapEigvalsLR(k=Z.shape[1], layer="all", pca_dim=self.pca_dim, seed=self.seed).fit(Z[:, None, None, :], y)
         return self
 
     def predict_proba(self, Z):
@@ -87,13 +87,13 @@ class _PcaLR:
 
 
 class _IcrMLP:
-    def __init__(self, seed: int):
-        self.seed = seed
+    def __init__(self, seed: int, lr: float = 5e-4, epochs: int = 50):
+        self.seed, self.lr, self.epochs = seed, lr, epochs
 
     def fit(self, Z, y):
         from hbench.pool.methods.icr_probe import ICRProbeClassifier
 
-        self.m = ICRProbeClassifier(seed=self.seed).fit(Z, y)
+        self.m = ICRProbeClassifier(seed=self.seed, lr=self.lr, epochs=self.epochs).fit(Z, y)
         return self
 
     def predict_proba(self, Z):
@@ -101,13 +101,13 @@ class _IcrMLP:
 
 
 class _SaplmaMLP:
-    def __init__(self, seed: int):
-        self.seed = seed
+    def __init__(self, seed: int, lr: float = 1e-3, epochs: int = 5):
+        self.seed, self.lr, self.epochs = seed, lr, epochs
 
     def fit(self, Z, y):
         from hbench.pool.methods.saplma_reimpl import SaplmaReimplMLP
 
-        self.m = SaplmaReimplMLP(layer=0, seed=self.seed).fit(Z[:, None, :], y)
+        self.m = SaplmaReimplMLP(layer=0, seed=self.seed, lr=self.lr, epochs=self.epochs).fit(Z[:, None, :], y)
         return self
 
     def predict_proba(self, Z):
@@ -116,46 +116,66 @@ class _SaplmaMLP:
 
 HEADS: dict[str, type] = {"pca_lr": _PcaLR, "icr_mlp": _IcrMLP, "saplma_mlp": _SaplmaMLP}
 
+# Tuned variants (D90): classifier hyperparameters selected in the inner CV, jointly with the view's
+# own grid. Each grid contains the published value (PCA 512; ICR lr 5e-4, 50 epochs; SAPLMA lr 1e-3,
+# 5 epochs), the defaults of the heads above.
+HEAD_GRIDS: dict[str, dict[str, list]] = {
+    "pca_lr": {"pca_dim": [32, 64, 128, 256, 512]},
+    "icr_mlp": {"lr": [1e-4, 5e-4, 1e-3], "epochs": [25, 50, 100]},
+    "saplma_mlp": {"lr": [1e-4, 1e-3, 1e-2], "epochs": [5, 20, 50]},
+}
+TUNED = "tuned"
+
 # The diagonal: published detector ↔ (view, head).
 PUBLISHED = {"lapeigvals": ("lapeigvals_feat", "pca_lr"), "icr_probe": ("icr_feat", "icr_mlp"), "saplma_reimpl": ("hidden_feat", "saplma_mlp")}
 
 
 class ComboClassifier:
-    """View then head. `view_params` are the view's grid values (k, layer)."""
+    """View then head. `params` = the view's grid values (k, layer) and, for a tuned variant, the
+    head's (pca_dim, lr, epochs); the names do not overlap."""
 
-    def __init__(self, view: View, head: str, seed: int = 0, **view_params):
-        self.view, self.head, self.seed, self.view_params = view, head, seed, view_params
+    def __init__(self, view: View, head: str, seed: int = 0, **params):
+        self.view, self.head, self.seed = view, head, seed
+        self.head_params = {k: v for k, v in params.items() if k in HEAD_GRIDS[head]}
+        self.view_params = {k: v for k, v in params.items() if k not in HEAD_GRIDS[head]}
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> "ComboClassifier":
-        self.h = HEADS[self.head](self.seed).fit(self.view.apply(X, **self.view_params), y)
+        self.h = HEADS[self.head](self.seed, **self.head_params).fit(self.view.apply(X, **self.view_params), y)
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         return self.h.predict_proba(self.view.apply(X, **self.view_params))
 
 
-def combo_name(view: str, head: str) -> str:
-    return f"{view}+{head}"
+def combo_name(view: str, head: str, tuned: bool = False) -> str:
+    return f"{view}+{head}" + (f"+{TUNED}" if tuned else "")
 
 
 def axes(name: str) -> tuple[str, str] | None:
-    """(view, head) of a grid detector, published (diagonal) or combination; None otherwise."""
+    """(view, head) of a grid detector, published (diagonal), combination or tuned; None otherwise."""
     if name in PUBLISHED:
         return PUBLISHED[name]
-    if "+" in name:
-        v, h = name.split("+", 1)
-        return v, h
+    parts = name.split("+")
+    if len(parts) in (2, 3) and parts[1] in HEADS:
+        return parts[0], parts[1]
     return None
 
 
+def is_tuned(name: str) -> bool:
+    return name.endswith(f"+{TUNED}")
+
+
 def register(registry: dict, spec_cls) -> None:
-    """Registers the off-diagonal combinations (group "cross")."""
+    """Registers the off-diagonal combinations with the published classifier settings (group
+    "cross", D89) and all 9 combinations with tuned classifier settings (group "tuned", D90)."""
     views = _views()
     diagonal = set(PUBLISHED.values())
     for vname, view in views.items():
         for head in HEADS:
-            if (vname, head) in diagonal:
-                continue
-            name = combo_name(vname, head)
-            registry[name] = spec_cls(name, view.extractor, partial(ComboClassifier, view, head), dict(view.default_grid),
-                                      adjust_grid=view.adjust_grid, group="cross")
+            clf = partial(ComboClassifier, view, head)
+            if (vname, head) not in diagonal:
+                name = combo_name(vname, head)
+                registry[name] = spec_cls(name, view.extractor, clf, dict(view.default_grid), adjust_grid=view.adjust_grid, group="cross")
+            name = combo_name(vname, head, tuned=True)
+            registry[name] = spec_cls(name, view.extractor, clf, {**view.default_grid, **HEAD_GRIDS[head]},
+                                      adjust_grid=view.adjust_grid, group="tuned")
