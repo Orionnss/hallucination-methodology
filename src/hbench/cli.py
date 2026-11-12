@@ -123,8 +123,10 @@ def units(config: str = ConfigOpt, stage: str = typer.Option(..., help="generate
     """Print one work unit per line (tab-separated names), for SLURM array jobs."""
     cfg = load_config(config)
     cells = [(g.name, d.name) for g in cfg.generators for d in cfg.datasets]
-    if stage in ("generate", "extract", "evaluate"):
+    if stage in ("generate", "extract"):
         rows = cells
+    elif stage == "evaluate":  # datasets are pooled per generator (D92)
+        rows = [(g.name,) for g in cfg.generators]
     elif stage == "judge":
         rows = [(j.name, g, d) for j in cfg.judges for g, d in cells]
     elif stage == "parity":

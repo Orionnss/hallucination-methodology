@@ -106,7 +106,40 @@ def test_evaluate_reruns_when_labels_change(make_cfg):
     evaluate.run(cfg2, detectors=["mean_hidden_probe"])
     m1 = pd.read_parquet(paths.metrics("mean_hidden_probe", "tiny0", "toy"))
     assert m1["labels_hash"].iloc[0] != m0["labels_hash"].iloc[0]
-    assert (pd.read_parquet(paths.folds("tiny0", "toy"))["labels_hash"] == m1["labels_hash"].iloc[0]).all()
+    fh = pd.read_parquet(paths.folds("tiny0", "toy"))["labels_hash"]
+    assert fh.nunique() == 1 and m1["labels_hash"].iloc[0] == evaluate.pooled_hash([fh.iloc[0]])
+
+
+def test_evaluate_pools_datasets(make_cfg):
+    """D92: one classifier per generator and fold, trained on the training parts of all datasets;
+    metrics per dataset on its own test fold; threshold and hyperparameters shared."""
+    base = _cfg(make_cfg, n=60)
+    d0 = base.datasets[0]
+    cfg = base.model_copy(update={"datasets": [d0, d0.model_copy(update={"name": "toy2"})]})
+    for s in (sample, generate, judge, aggregate, extract):
+        s.run(cfg)
+    with pytest.raises(ValueError, match="pool all datasets"):
+        evaluate.run(cfg, datasets=["toy"])
+    evaluate.run(cfg, detectors=["mean_hidden_probe"])
+    paths = RunPaths(cfg)
+    kept = {}
+    for dn in ("toy", "toy2"):
+        lab = pd.read_parquet(paths.labels("tiny0", dn))
+        kept[dn] = int(((lab["status"] == "kept") & ~lab["empty_answer"]).sum())
+    m = {dn: pd.read_parquet(paths.metrics("mean_hidden_probe", "tiny0", dn)) for dn in kept}
+    for dn in kept:
+        assert len(m[dn]) == 5 and (m[dn]["tuning"] == "pooled").all()
+        assert m[dn]["n_test"].sum() == kept[dn]  # every sample tested once, in its own dataset
+        p = pd.read_parquet(paths.predictions("mean_hidden_probe", "tiny0", dn))
+        f = pd.read_parquet(paths.folds("tiny0", dn)).set_index("sample_id")["fold"]
+        assert (p.set_index("sample_id")["fold"] == f.loc[p["sample_id"]].values).all()  # own outer folds
+    # pooled training: n_train = all training samples of both datasets in that fold
+    assert (m["toy"]["n_train"].values + m["toy"]["n_test"].values + m["toy2"]["n_test"].values == sum(kept.values())).all()
+    for col in ("params", "tau", "labels_hash", "n_train"):  # one classifier per fold, shared by the datasets
+        assert (m["toy"][col].values == m["toy2"][col].values).all()
+    mtime = paths.metrics("mean_hidden_probe", "tiny0", "toy2").stat().st_mtime_ns
+    evaluate.run(cfg, detectors=["mean_hidden_probe"])  # resume
+    assert paths.metrics("mean_hidden_probe", "tiny0", "toy2").stat().st_mtime_ns == mtime
 
 
 def test_lapeigvals_in_pool(make_cfg):

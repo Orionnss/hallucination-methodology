@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One array task = one work unit of a stage (prompt §3.2):
-#   generate / extract / evaluate : one (generator × dataset)
+#   generate / extract            : one (generator × dataset)
+#   evaluate                      : one generator, its datasets pooled (D92)
 #   judge                         : one (judge × generator × dataset)
 #   parity                        : one (method × generator × dtype)
 # Usage (from submit_all.sh): sbatch --array=0-(N-1) slurm/array.sbatch <stage> <config> <units-file>
@@ -18,7 +19,8 @@ nvidia-smi -L 2>/dev/null || true
 case "$STAGE" in
   judge)    exec uv run --frozen hbench judge -c "$CONFIG" --judge "$A" --generator "$B" --dataset "$C" ;;
   parity)   exec uv run --frozen hbench parity -c "$CONFIG" --method "$A" --generator "$B" --dtype "$C" ;;
-  generate|extract|evaluate)
+  generate|extract)
             exec uv run --frozen hbench "$STAGE" -c "$CONFIG" --generator "$A" --dataset "$B" ;;
+  evaluate) exec uv run --frozen hbench evaluate -c "$CONFIG" --generator "$A" ;;   # all datasets pooled (D92)
   *) echo "unknown array stage $STAGE" >&2; exit 2 ;;
 esac

@@ -20,6 +20,7 @@ RUN=$(uv run --frozen python -c "from hbench.config import load_config; print(lo
 common=(--parsable ${ACCOUNT:+--account=$ACCOUNT} ${QOS:+--qos=$QOS})
 gpu=("${common[@]}" --partition="$GPU_PARTITION" --gres=gpu:"$GPUS_PER_TASK" --cpus-per-task="$CPUS_PER_GPU_TASK" --mem="$MEM_GPU_TASK")
 cpu=("${common[@]}" --partition="$CPU_PARTITION" --cpus-per-task="$CPUS_PER_CPU_TASK" --mem="$MEM_CPU_TASK")
+evalres=("${cpu[@]}" ${EVAL_QOS:+--qos=$EVAL_QOS})   # evaluate may need a QOS with a longer limit (D92); the later --qos wins
 dep() { [ -n "$1" ] && echo "--dependency=afterok:$1" || true; }
 
 units() {  # writes the units file of a stage and prints its line count
@@ -46,7 +47,7 @@ J_SAMPLE=""; J_GEN=""; J_JUDGE=""; J_AGG=""; J_EXT=""; J_EVAL=""
 [ -z "${SKIP_aggregate:-}" ] && J_AGG=$(single aggregate "$J_JUDGE")
 [ -z "${SKIP_extract:-}" ]   && J_EXT=$(array extract "$TIME_EXTRACT" "$J_GEN" "${gpu[@]}")
 EVAL_DEP=$(IFS=:; echo "${J_AGG}${J_AGG:+${J_EXT:+:}}${J_EXT}")
-[ -z "${SKIP_evaluate:-}" ]  && J_EVAL=$(array evaluate "$TIME_EVALUATE" "$EVAL_DEP" "${cpu[@]}")
+[ -z "${SKIP_evaluate:-}" ]  && J_EVAL=$(array evaluate "$TIME_EVALUATE" "$EVAL_DEP" "${evalres[@]}")
 J_REP=$(single report "$J_EVAL")
 # Parity tests (D65): after sample (they compare against stored answers when generate is done).
 J_PAR=""

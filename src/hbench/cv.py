@@ -105,11 +105,15 @@ def run_outer_fold(
     max_tau: int,
     where: str,
     n_jobs: int = 1,
+    strata: np.ndarray | None = None,
 ) -> OuterResult:
+    """`strata` (one value per sample, default y): what the inner folds are stratified on (D92:
+    dataset × label when the datasets are pooled)."""
     Xtr, ytr = X[train_idx], y[train_idx]
     check_class_counts(ytr, inner_folds, f"{where} (inner)")
     skf = StratifiedKFold(n_splits=inner_folds, shuffle=True, random_state=seed)
-    inner_splits = list(skf.split(np.zeros(len(ytr)), ytr))
+    st = ytr if strata is None else np.asarray(strata)[train_idx]
+    inner_splits = list(skf.split(np.zeros(len(ytr)), st))
     for k, (_, va) in enumerate(inner_splits):
         if len(np.unique(ytr[va])) < 2:
             raise FoldError(f"{where}: inner fold {k} has one class only")
