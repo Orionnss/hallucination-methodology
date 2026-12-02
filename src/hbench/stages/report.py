@@ -261,6 +261,25 @@ def cross_section(m: pd.DataFrame, cells: list[tuple[str, str]], tables: Path, t
     return lines
 
 
+def charm_tuned_section(m: pd.DataFrame, cells: list[tuple[str, str]], tables: Path) -> list[str]:
+    """CHARM with its published settings next to `charm+tuned` (D96). Descriptive only. [] when
+    `charm+tuned` was not evaluated."""
+    from hbench.pool.methods.charm import TUNED_GRID
+
+    order = [d for d in ("charm", "charm+tuned") if d in set(m["detector"])]
+    if "charm+tuned" not in order:
+        return []
+    grid = ", ".join(f"{k} ∈ {{{', '.join(str(x) for x in v)}}}" for k, v in TUNED_GRID.items())
+    lines = ["## CHARM, tuned", "",
+             f"CHARM with its GNN hyperparameters selected in the inner CV ({grid}; the grid contains the published values). "
+             "Mean ± std over the outer folds; best mean per column in bold. Descriptive only: no significance tests (D96).", ""]
+    for metric in TEST_METRICS:
+        tidy = metric_table(m[m["detector"].isin(order)], metric, order, cells)
+        tidy.to_csv(tables / f"charm_tuned_{metric}.csv", index=False)
+        lines += [f"### {METRIC_NAMES[metric]}", "", to_markdown(wide_strings(tidy, order, cells, "**{}**")), ""]
+    return lines
+
+
 # ---------- other tables ----------
 
 
@@ -318,7 +337,7 @@ def _write(df: pd.DataFrame, out: Path, name: str, latex: str | None = None) -> 
 
 def run(cfg: ExperimentCfg) -> Path:
     paths = RunPaths(cfg)
-    out = paths.root / "report"
+    out = paths.report()
     tables = out / "tables"
     tables.mkdir(parents=True, exist_ok=True)
     groups = detector_groups(cfg)
@@ -351,9 +370,10 @@ def run(cfg: ExperimentCfg) -> Path:
     lab = pd.read_parquet(paths.label_stats())
     lab_cols = ["generator", "dataset", "n", "n_kept", "refusal_rate", "tie_rate", "no_valid_vote_rate", "parse_error_count",
                 "empty_answer_count", "n_hallucination", "n_correct", "hallucination_ratio", "mean_pairwise_cohen_kappa"]
-    lab = lab[lab_cols]
+    extra = [c for c in ("bleurt_threshold", "mean_bleurt_max", "n_both_labelled", "agreement_with_judges", "kappa_with_judges") if c in lab]
+    lab = lab[lab_cols + extra]
     lab.to_csv(tables / "labelling.csv", index=False)
-    lab_tex = lab.copy()
+    lab_tex = lab[lab_cols].copy()
     for c in ("refusal_rate", "tie_rate", "no_valid_vote_rate", "hallucination_ratio", "mean_pairwise_cohen_kappa"):
         lab_tex[c] = lab_tex[c].map(lambda v: f"{v:.3f}")
     (tables / "labelling.tex").write_text(_labelling_latex(lab_tex))
@@ -366,7 +386,7 @@ def run(cfg: ExperimentCfg) -> Path:
     js.to_csv(tables / "judges.csv", index=False)
     fl = flag_counts(m_all)
     fl.to_csv(tables / "metric_flags.csv", index=False)
-    cross_md = cross_section(m_all, cells, tables) + cross_section(m_all, cells, tables, tuned=True)
+    cross_md = cross_section(m_all, cells, tables) + cross_section(m_all, cells, tables, tuned=True) + charm_tuned_section(m_all, cells, tables)
 
     (out / "summary.md").write_text(_summary(cfg, paths, m_all, md_tables, pooled, lab, tt, wx, js, fl, detectors, cross_md))
     logger.info(f"report: written to {out}")
@@ -394,6 +414,20 @@ def _md_df(df: pd.DataFrame, floatfmt: str = "{:.3f}") -> str:
     return "\n".join(["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)] + ["| " + " | ".join(f(v) for v in r) + " |" for r in df.itertuples(index=False)])
 
 
+def _labelling_line(cfg) -> str:
+    if cfg.labelling.method == "bleurt":
+        b = cfg.labelling.bleurt
+        return (f"BLEURT (D94): hallucination if max over the reference answers of BLEURT(reference, answer) < {b.threshold} "
+                f"({b.hf_id}@{(b.revision or 'main')[:10]}); the judge votes are not used for y")
+    if cfg.labelling.method == "exact_match":
+        return ("exact match (D97): correct if the answer equals one of the reference answers after SQuAD normalisation "
+                "(lower case, punctuation and articles removed, whitespace collapsed); the judge votes are not used for y")
+    if cfg.labelling.method == "contains":
+        return ("containment (D98): correct if one of the reference answers, after SQuAD normalisation, appears in the "
+                "normalised answer as a run of whole words; the judge votes are not used for y")
+    return "plurality of the judges (§2.4)"
+
+
 def _summary(cfg, paths, m, md_tables, pooled, lab, tt, wx, js, fl, detectors, cross_md) -> str:
     prov = sorted((paths.root / "provenance").glob("evaluate-*.json"))
     git = json.loads(prov[-1].read_text())["git"] if prov else {}
@@ -405,6 +439,7 @@ def _summary(cfg, paths, m, md_tables, pooled, lab, tt, wx, js, fl, detectors, c
         f"- Generators: {', '.join(g.name for g in cfg.generators)}",
         f"- Datasets: {', '.join(d.name for d in cfg.datasets)} (n = {cfg.n} each, seed {cfg.seed})",
         f"- Judges (R = {len(cfg.judges)}): {', '.join(j.name for j in cfg.judges)}",
+        f"- Labels: {_labelling_line(cfg)}",
         f"- Detectors: {', '.join(detectors)}",
         f"- CV: {cfg.cv.outer_folds} outer × {cfg.cv.inner_folds} inner folds, {cfg.cv.repeats} repeat(s) → k = {k} paired folds per cell",
         f"- Git commit: `{git.get('commit', '?')}`{' (dirty)' if git.get('dirty') else ''}",

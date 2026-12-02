@@ -36,6 +36,8 @@ from hbench.pool.thirdparty import THIRD_PARTY
 CHARM_DIR = THIRD_PARTY / "charm"
 CONFIG = CHARM_DIR / "configs" / "charm" / "movies_att_act.yaml"
 ACT_DEPTH = 0.75
+# charm+tuned (D96): selected in the inner CV; contains their published values (1e-3, 32, 0.25).
+TUNED_GRID = {"learning_rate": [1e-4, 1e-3, 1e-2], "hidden_dim": [16, 32, 64], "dropout_rate": [0.0, 0.25, 0.5]}
 os.environ.setdefault("WANDB_MODE", "disabled")
 
 
@@ -128,9 +130,15 @@ def _eval_bs(n: int, bs: int = 64) -> int:
 class CharmClassifier:
     name = "charm_gnn"
 
-    def __init__(self, seed: int = 0, val_size: float = 0.2):
+    def __init__(self, seed: int = 0, val_size: float = 0.2, **overrides):
+        """`overrides`: config values of their yaml replaced for the tuned variant `charm+tuned` (D96),
+        e.g. learning_rate, hidden_dim, dropout_rate. None for the published detector."""
         self.seed, self.val_size = seed, val_size
         self.args = load_config()
+        for k, v in overrides.items():
+            if not hasattr(self.args, k):
+                raise ValueError(f"CHARM has no config value {k!r}")
+            setattr(self.args, k, v)
 
     def _prepare(self, X, y_charm=None):
         _, _, training, _ = _charm()
@@ -143,6 +151,10 @@ class CharmClassifier:
 
         _, _, training, _ = _charm()
         a = self.args
+        if torch.cuda.is_available() and torch.cuda.device_count() > 1:
+            # Their train_model uses torch.device("cuda"), the current device: the inner-CV worker
+            # processes of a tuned grid are spread over the node's GPUs (D96). Results do not depend on it.
+            torch.cuda.set_device(os.getpid() % torch.cuda.device_count())
         seed_everything(self.seed)
         y_charm = 1.0 - np.asarray(y, dtype=float)  # their convention: 1 = correct
         data = self._prepare(X, y_charm)

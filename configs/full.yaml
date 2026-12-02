@@ -77,3 +77,5 @@ detectors:
   - {name: hidden_feat+pca_lr+tuned}
   - {name: hidden_feat+icr_mlp+tuned}
   - {name: hidden_feat+saplma_mlp+tuned}
+  # CHARM with its GNN hyperparameters tuned in the inner CV (D96).
+  - {name: charm+tuned}

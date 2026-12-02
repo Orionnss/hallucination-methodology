@@ -8,3 +8,10 @@ __pycache__/
 slurm/logs/
 slurm/units/
 slurm/cluster.env
+
+# Analysis outputs: keep the scripts, not what they generate (figures, tables, data, logs).
+/outputs/**
+!/outputs/**/
+!/outputs/**/*.py
+!/outputs/**/*.sh
+!/outputs/human_annotation/annotations.csv

@@ -110,6 +110,28 @@ def test_evaluate_reruns_when_labels_change(make_cfg):
     assert fh.nunique() == 1 and m1["labels_hash"].iloc[0] == evaluate.pooled_hash([fh.iloc[0]])
 
 
+def test_evaluate_reruns_when_grid_changes(make_cfg):
+    """D93: metrics record the grid; a changed grid recomputes them. Files written before D93 (no
+    grid_hash column) are kept."""
+    cfg = _cfg(make_cfg, n=100)
+    _upstream(cfg)
+    extract.run(cfg)
+    evaluate.run(cfg, detectors=["mean_hidden_probe"])
+    paths = RunPaths(cfg)
+    p = paths.metrics("mean_hidden_probe", "tiny0", "toy")
+    m0 = pd.read_parquet(p)
+    assert m0["grid_hash"].nunique() == 1
+    cfg2 = cfg.model_copy(deep=True)
+    cfg2.detectors[0].grid = {"C": [0.1, 1.0, 10.0]}
+    evaluate.run(cfg2, detectors=["mean_hidden_probe"])
+    m1 = pd.read_parquet(p)
+    assert m1["grid_hash"].iloc[0] != m0["grid_hash"].iloc[0]
+    m1.drop(columns="grid_hash").to_parquet(p)  # legacy file → trusted, not recomputed
+    mtime = p.stat().st_mtime_ns
+    evaluate.run(cfg, detectors=["mean_hidden_probe"])
+    assert p.stat().st_mtime_ns == mtime
+
+
 def test_evaluate_pools_datasets(make_cfg):
     """D92: one classifier per generator and fold, trained on the training parts of all datasets;
     metrics per dataset on its own test fold; threshold and hyperparameters shared."""

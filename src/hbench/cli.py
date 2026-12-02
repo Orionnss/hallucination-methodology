@@ -57,6 +57,16 @@ def aggregate(config: str = ConfigOpt) -> None:
 
 
 @app.command()
+def bleurt(config: str = ConfigOpt, generator: Optional[list[str]] = NamesOpt, dataset: Optional[list[str]] = NamesOpt) -> None:
+    """BLEURT scores of the answers against their references (D94; used when labelling.method = bleurt)."""
+    from hbench.stages import bleurt as st
+
+    cfg = load_config(config)
+    save_run_provenance(cfg, "bleurt")
+    st.run(cfg, generators=generator, datasets=dataset)
+
+
+@app.command()
 def extract(config: str = ConfigOpt, generator: Optional[list[str]] = NamesOpt, dataset: Optional[list[str]] = NamesOpt) -> None:
     from hbench.stages import extract as st
 
@@ -91,7 +101,7 @@ def report(config: str = ConfigOpt) -> None:
 @app.command()
 def seeds(
     config: list[str] = typer.Option(..., "--config", "-c", help="One experiment YAML per seed (repeatable)"),
-    out: Optional[str] = typer.Option(None, help="Output directory (default: <output_dir>/<run_id of the lowest seed>_seeds)"),
+    out: Optional[str] = typer.Option(None, help="Output directory (default: <output_dir>/<run_id of the lowest seed>_seeds[_<labelling method>])"),
 ) -> None:
     """Mean ± std over seeds of the per-run results (D91)."""
     from pathlib import Path
@@ -100,7 +110,9 @@ def seeds(
 
     cfgs = [load_config(c) for c in config]
     first = min(cfgs, key=lambda c: c.seed)
-    print(st.run(cfgs, Path(out) if out else first.run_dir.parent / f"{first.run_id}_seeds"))
+    m = first.labelling.method
+    default = first.run_dir.parent / (f"{first.run_id}_seeds" + ("" if m == "judges" else f"_{m}"))
+    print(st.run(cfgs, Path(out) if out else default))
 
 
 @app.command()

@@ -37,13 +37,15 @@ def test_diagonal_equals_published():
 
 
 def test_registry_and_off_diagonal_run():
+    from hbench.pool.combos import axes
     from hbench.pool.registry import REGISTRY, resolve_grid
 
     tuned = sorted(n for n, s in REGISTRY.items() if s.group == "tuned")
-    assert len(tuned) == 9 and all(n.endswith("+tuned") for n in tuned)
+    assert all(n.endswith("+tuned") for n in tuned)
+    assert len([n for n in tuned if axes(n) is not None]) == 9 and set(tuned) - {n for n in tuned if axes(n)} == {"charm+tuned"}  # D96
     g = resolve_grid(REGISTRY["hidden_feat+icr_mlp+tuned"], {}, n_layers=4)
     assert g["layer"] == [0, 1, 2, 3] and 5e-4 in g["lr"] and 50 in g["epochs"]
-    assert 512 in resolve_grid(REGISTRY["icr_feat+pca_lr+tuned"], {}, n_layers=6)["pca_dim"]
+    assert resolve_grid(REGISTRY["icr_feat+pca_lr+tuned"], {}, n_layers=6)["pca_dim"] == [8, 16, 32, 64, 128, 256, 512]
     cross = sorted(n for n, s in REGISTRY.items() if s.group == "cross")
     assert cross == sorted([
         "lapeigvals_feat+icr_mlp", "lapeigvals_feat+saplma_mlp", "icr_feat+pca_lr",

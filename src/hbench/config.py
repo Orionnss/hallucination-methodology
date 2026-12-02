@@ -107,6 +107,29 @@ class ExtractionCfg(_Strict):
     reduce_device: Literal["cpu", "model"] = "cpu"
 
 
+class BleurtCfg(_Strict):
+    """BLEURT labelling (D94): y = 1 (hallucination) if max over the references of BLEURT(reference,
+    answer) < threshold. BLEURT-20 PyTorch port (RemBERT architecture), fp32."""
+
+    hf_id: str = "lucadiliello/BLEURT-20"
+    revision: str | None = "e22b9eb071dcb939da9fff08b20a7e746c72a830"
+    threshold: float = 0.5
+    batch_size: int = 128
+    max_length: int = 512
+    device: str = "auto"
+
+
+class LabellingCfg(_Strict):
+    """How y is obtained. "judges": plurality of the LLM judges (§2.4). "bleurt": BLEURT against the
+    reference answers (D94). "exact_match": the answer equals one of the reference answers after SQuAD
+    normalisation (lower case, no punctuation or articles, whitespace collapsed; D97; CPU only, no model). "contains": the normalised reference appears in the
+    normalised answer as a run of whole words (D98; CPU only). Each method keeps its own labels, folds, metrics and report under the
+    run directory (judges: the run directory itself; others: labelsets/<method>/)."""
+
+    method: Literal["judges", "bleurt", "exact_match", "contains"] = "judges"
+    bleurt: BleurtCfg = Field(default_factory=BleurtCfg)
+
+
 class DetectorCfg(_Strict):
     name: str
     params: dict[str, Any] = Field(default_factory=dict)
@@ -128,6 +151,7 @@ class ExperimentCfg(_Strict):
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
     cv: CVCfg = Field(default_factory=CVCfg)
     detectors: list[DetectorCfg] = Field(default_factory=list)
+    labelling: LabellingCfg = Field(default_factory=LabellingCfg)
 
     @model_validator(mode="after")
     def _check(self) -> "ExperimentCfg":

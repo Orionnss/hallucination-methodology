@@ -66,3 +66,32 @@ def test_seeds_rejects_different_experiments(tmp_path):
         check_same_experiment([a, b.model_copy(update={"n": 10})])
     with pytest.raises(ValueError, match="duplicate seeds"):
         check_same_experiment([a, a.model_copy(update={"run_id": "x"})])
+
+
+def test_bleurt_configs_follow_judge_configs():
+    """D94: each *_bleurt.yaml equals its judge config except labelling.method."""
+    for name in ["full"] + [f"full_seed{s}" for s in SEEDS]:
+        a = load_config(ROOT / "configs" / f"{name}.yaml")
+        b = load_config(ROOT / "configs" / f"{name}_bleurt.yaml")
+        assert a.labelling.method == "judges" and b.labelling.method == "bleurt"
+        assert a.model_dump(mode="json", exclude={"labelling"}) == b.model_dump(mode="json", exclude={"labelling"})
+
+
+SEEDS_2K = (5, 6, 7, 8, 9)
+
+
+def test_2k_seed_configs_follow_full_yaml():
+    """n = 2000 experiment, seeds 5–9: full.yaml except run_id, seed and n; BLEURT twins differ only in labelling."""
+    from hbench.stages.seeds import check_same_experiment
+
+    full = load_config(ROOT / "configs" / "full.yaml")
+    cfgs = [load_config(ROOT / "configs" / f"full2k_seed{s}.yaml") for s in SEEDS_2K]
+    assert [c.seed for c in cfgs] == list(SEEDS_2K) and {c.n for c in cfgs} == {2000}
+    assert [c.run_id for c in cfgs] == [f"full_002_seed{s}" for s in SEEDS_2K]
+    check_same_experiment(cfgs)
+    skip = {"run_id", "seed", "n"}
+    assert cfgs[0].model_dump(mode="json", exclude=skip) == full.model_dump(mode="json", exclude=skip)
+    for s, a in zip(SEEDS_2K, cfgs):
+        b = load_config(ROOT / "configs" / f"full2k_seed{s}_bleurt.yaml")
+        assert a.labelling.method == "judges" and b.labelling.method == "bleurt"
+        assert a.model_dump(mode="json", exclude={"labelling"}) == b.model_dump(mode="json", exclude={"labelling"})

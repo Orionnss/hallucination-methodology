@@ -96,22 +96,47 @@ class HFJudge:
         out: list[JudgeOut] = []
         bs = self.cfg.batch_size
         for s in range(0, len(items), bs):
-            chunk = items[s : s + bs]
-            prompts = [
-                build_prompt(
-                    self.lm, render_judge_prompt(self.template, it), None, True,
-                    self.cfg.chat_template_kwargs, self.cfg.assistant_prefix, self.cfg.template_date,
-                )[1]
-                for it in chunk
-            ]
-            meta = [JudgeOut(raw="") for _ in chunk]
-            if self.cfg.thinking.enabled:
-                prompts, meta = self._think(prompts)
-            proc = AllowedSequencesProcessor(self.seqs, self.eos_id, max(len(p) for p in prompts))
-            gens = generate_batch(self.lm, prompts, self.decoding, logits_processor=LogitsProcessorList([proc]))
-            for m, [g] in zip(meta, gens):
-                m.raw = self.lm.tokenizer.decode(strip_eos(g.answer_ids, self.lm.eos_ids), skip_special_tokens=True)
-                out.append(m)
+            out.extend(self._judge_split(items[s : s + bs]))
+        return out
+
+    def _judge_split(self, chunk: list[JudgeItem]) -> list[JudgeOut]:
+        """A batch that runs out of GPU memory is halved and retried (n = 2000 TriviaQA batches did, D95).
+        batch_size is not part of the judge key, so this does not change what a label means."""
+        import torch
+        from loguru import logger
+
+        try:
+            return self._judge_chunk(chunk)
+        except torch.cuda.OutOfMemoryError:
+            if len(chunk) == 1:
+                raise
+        # Retry outside the except block: the live exception's traceback holds the frames of the failed
+        # forward pass, so its activations cannot be freed until the handler has exited.
+        import gc
+
+        gc.collect()
+        torch.cuda.empty_cache()
+        h = len(chunk) // 2
+        logger.warning(f"{self.name}: CUDA out of memory on a batch of {len(chunk)}; retrying as {h} + {len(chunk) - h}")
+        return self._judge_split(chunk[:h]) + self._judge_split(chunk[h:])
+
+    def _judge_chunk(self, chunk: list[JudgeItem]) -> list[JudgeOut]:
+        out: list[JudgeOut] = []
+        prompts = [
+            build_prompt(
+                self.lm, render_judge_prompt(self.template, it), None, True,
+                self.cfg.chat_template_kwargs, self.cfg.assistant_prefix, self.cfg.template_date,
+            )[1]
+            for it in chunk
+        ]
+        meta = [JudgeOut(raw="") for _ in chunk]
+        if self.cfg.thinking.enabled:
+            prompts, meta = self._think(prompts)
+        proc = AllowedSequencesProcessor(self.seqs, self.eos_id, max(len(p) for p in prompts))
+        gens = generate_batch(self.lm, prompts, self.decoding, logits_processor=LogitsProcessorList([proc]))
+        for m, [g] in zip(meta, gens):
+            m.raw = self.lm.tokenizer.decode(strip_eos(g.answer_ids, self.lm.eos_ids), skip_special_tokens=True)
+            out.append(m)
         return out
 
 

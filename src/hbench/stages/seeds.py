@@ -92,7 +92,7 @@ def run(cfgs: list[ExperimentCfg], out: Path) -> Path:
                 ("tuned", [d for d in names if groups[d] == "tuned"])]
     cols = cell_columns(cfgs[0]) + [MEAN_COL]
     titles = {"main": "Detectors", "cross": "Feature × classifier grid, published classifier settings (off-diagonal; the diagonal is the main detectors)",
-              "tuned": "Feature × classifier grid, tuned classifiers"}
+              "tuned": "Feature × classifier grid, tuned classifiers (and charm+tuned, D96)"}
     seeds = [c.seed for c in cfgs]
     s = [f"# Results over {len(cfgs)} seeds", "",
          f"- Runs: {', '.join(f'`{c.run_id}` (seed {c.seed})' for c in cfgs)}",

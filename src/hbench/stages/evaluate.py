@@ -50,9 +50,17 @@ def cell_folds(cfg: ExperimentCfg, paths: RunPaths, g: str, d: str, lab: pd.Data
     return f
 
 
-def _metrics_current(path, lh: str) -> bool:
+def _metrics_current(path, lh: str, gh: str) -> bool:
+    """Done if computed on the same labels and, for files that record it (D93), with the same grid."""
     m = pd.read_parquet(path)
-    return "labels_hash" in m and bool((m["labels_hash"] == lh).all())
+    if "labels_hash" not in m or not bool((m["labels_hash"] == lh).all()):
+        return False
+    return "grid_hash" not in m or bool((m["grid_hash"] == gh).all())
+
+
+def grid_hash(default_grid: dict, override: dict) -> str:
+    """The detector's hyperparameter grid as configured: registry default updated by the config."""
+    return stable_hash(["grid-v1", {**default_grid, **override}])
 
 
 def pooled_hash(cell_hashes: list[str]) -> str:
@@ -87,10 +95,11 @@ def run(
             if detectors and det.name not in detectors:
                 continue
             mpaths = [paths.metrics(det.name, g.name, dn) for dn, _, _ in cells]
-            if all(p.exists() and _metrics_current(p, ph) for p in mpaths):
+            spec = get_detector(det.name)
+            gh = grid_hash(dict(spec.default_grid), dict(det.grid))
+            if all(p.exists() and _metrics_current(p, ph, gh) for p in mpaths):
                 logger.info(f"evaluate: {det.name} on {g.name} already done")
                 continue
-            spec = get_detector(det.name)
             ex = spec.extractor()
             parts = []
             for dn, lab, _ in cells:
@@ -107,6 +116,9 @@ def run(
             def make_clf(**hp):
                 return spec.classifier(**fixed, **hp, seed=cfg.seed)
 
+            n_jobs = cfg.cv.n_jobs
+            if spec.max_jobs is not None and (n_jobs < 0 or n_jobs > spec.max_jobs):
+                n_jobs = spec.max_jobs  # memory cap of this detector (D96); results do not depend on it
             mrows = {dn: [] for dn, _, _ in cells}
             prows = {dn: [] for dn, _, _ in cells}
             for b in range(cfg.cv.repeats):
@@ -116,14 +128,14 @@ def run(
                     tr, te = np.where(fb != f)[0], np.where(fb == f)[0]
                     where = f"{det.name} on {g.name} (pooled) repeat {b} fold {f}"
                     r = run_outer_fold(X, y, tr, te, make_clf, grid, cfg.cv.inner_folds, cfg.seed + 1000 * b + f, cfg.cv.max_threshold_candidates,
-                                       where, n_jobs=cfg.cv.n_jobs, strata=strata)
+                                       where, n_jobs=n_jobs, strata=strata)
                     for k, (dn, lab, _) in enumerate(cells):
                         sel = ds[te] == k
                         te_k, sc_k = te[sel], r.scores[sel]
                         metrics, flags = compute_metrics(y[te_k], sc_k, r.tau)
                         mrows[dn].append({
                             "detector": det.name, "generator": g.name, "dataset": dn, "repeat": b, "fold": f,
-                            "n_train": len(tr), "n_test": len(te_k), "labels_hash": ph, "tuning": "pooled",
+                            "n_train": len(tr), "n_test": len(te_k), "labels_hash": ph, "grid_hash": gh, "tuning": "pooled",
                             "params": json.dumps(r.params), "inner_auroc": r.inner_auroc, "tau": r.tau, "inner_mcc": r.inner_mcc,
                             **metrics, "flags": flags,
                         })

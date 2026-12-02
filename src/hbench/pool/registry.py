@@ -18,7 +18,8 @@ class DetectorSpec:
     classifier: Callable[..., Any]
     default_grid: dict[str, Any] = field(default_factory=dict)
     adjust_grid: Callable[[dict, np.ndarray], dict] | None = None  # label-free grid adjustment from the features
-    group: str = "published"  # report group: published | reimplemented | reference | cross (D89)
+    group: str = "published"  # report group: published | reimplemented | reference | cross (D89) | tuned (D90, D96)
+    max_jobs: int | None = None  # cap on cv.n_jobs for this detector (memory, D96); results do not depend on it
 
 
 REGISTRY: dict[str, DetectorSpec] = {
@@ -38,6 +39,11 @@ def _register_published() -> None:
     )
 
     REGISTRY["charm"] = DetectorSpec("charm", charm.CharmGraph, charm.CharmClassifier, {})
+    # Tuned variant (D96): learning rate × hidden size × dropout selected in the inner CV; the grid
+    # contains the published values (1e-3, 32, 0.25). The graphs of a pooled generator take ~15 GB in
+    # RAM and each worker process gets its own copy, so the grid search runs on at most 14 processes.
+    REGISTRY["charm+tuned"] = DetectorSpec("charm+tuned", charm.CharmGraph, charm.CharmClassifier, dict(charm.TUNED_GRID),
+                                           group="tuned", max_jobs=14)
 
     REGISTRY["icr_probe"] = DetectorSpec("icr_probe", icr_probe.ICRFeature, icr_probe.ICRProbeClassifier, {})
 

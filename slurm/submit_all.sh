@@ -4,6 +4,7 @@
 #                       └→ extract[] ──────────┴→ evaluate[] → report
 # Every stage resumes by key, so re-submitting after a failure only redoes the missing work.
 # Usage: slurm/submit_all.sh <config.yaml> [first-stage]      (WITH_PARITY=1 also submits the parity array;
+#        STOP_AFTER=<stage> submits nothing after that stage, e.g. STOP_AFTER=extract skips evaluate and report;
 #        CLUSTER_ENV=<file> reads cluster settings from <file> instead of slurm/cluster.env)
 set -euo pipefail
 CONFIG=$1; FIRST=${2:-sample}
@@ -39,6 +40,12 @@ single() {  # stage, dependency
 
 stages=(sample generate judge aggregate extract evaluate report)
 skip=1; for s in "${stages[@]}"; do [ "$s" = "$FIRST" ] && skip=0; [ $skip = 1 ] && eval "SKIP_$s=1"; done
+if [ -n "${STOP_AFTER:-}" ]; then  # aggregate and extract are parallel branches: stopping after either keeps both
+  case $STOP_AFTER in sample) after=(generate judge aggregate extract evaluate report);; generate) after=(judge aggregate extract evaluate report);;
+    judge) after=(aggregate extract evaluate report);; aggregate|extract) after=(evaluate report);; evaluate) after=(report);;
+    *) echo "STOP_AFTER: unknown stage $STOP_AFTER" >&2; exit 1;; esac
+  for s in "${after[@]}"; do eval "SKIP_$s=1"; done
+fi
 
 J_SAMPLE=""; J_GEN=""; J_JUDGE=""; J_AGG=""; J_EXT=""; J_EVAL=""
 [ -z "${SKIP_sample:-}" ]    && J_SAMPLE=$(single sample "")
@@ -48,7 +55,7 @@ J_SAMPLE=""; J_GEN=""; J_JUDGE=""; J_AGG=""; J_EXT=""; J_EVAL=""
 [ -z "${SKIP_extract:-}" ]   && J_EXT=$(array extract "$TIME_EXTRACT" "$J_GEN" "${gpu[@]}")
 EVAL_DEP=$(IFS=:; echo "${J_AGG}${J_AGG:+${J_EXT:+:}}${J_EXT}")
 [ -z "${SKIP_evaluate:-}" ]  && J_EVAL=$(array evaluate "$TIME_EVALUATE" "$EVAL_DEP" "${evalres[@]}")
-J_REP=$(single report "$J_EVAL")
+J_REP=""; [ -z "${SKIP_report:-}" ] && J_REP=$(single report "$J_EVAL")
 # Parity tests (D65): after sample (they compare against stored answers when generate is done).
 J_PAR=""
 [ -n "${WITH_PARITY:-}" ] && J_PAR=$(array parity "$TIME_PARITY" "$J_GEN" "${gpu[@]}")

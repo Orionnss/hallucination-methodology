@@ -120,7 +120,7 @@ HEADS: dict[str, type] = {"pca_lr": _PcaLR, "icr_mlp": _IcrMLP, "saplma_mlp": _S
 # own grid. Each grid contains the published value (PCA 512; ICR lr 5e-4, 50 epochs; SAPLMA lr 1e-3,
 # 5 epochs), the defaults of the heads above.
 HEAD_GRIDS: dict[str, dict[str, list]] = {
-    "pca_lr": {"pca_dim": [32, 64, 128, 256, 512]},
+    "pca_lr": {"pca_dim": [8, 16, 32, 64, 128, 256, 512]},  # 8, 16 added in D93
     "icr_mlp": {"lr": [1e-4, 5e-4, 1e-3], "epochs": [25, 50, 100]},
     "saplma_mlp": {"lr": [1e-4, 1e-3, 1e-2], "epochs": [5, 20, 50]},
 }

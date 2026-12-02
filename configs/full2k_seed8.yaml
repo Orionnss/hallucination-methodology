@@ -1,0 +1,83 @@
+# GENERATED from configs/full.yaml (seed 8 of the n = 2000 5-seed experiment, seeds 5–9): only run_id, seed and n differ.
+# Regenerate after any change to full.yaml: tests/test_seed_configs.py fails if they drift.
+# Full experiment (DECISIONS.md D59–D73) on MeluXina (project p201468): GPU nodes are exclusive, 4 × A100-40GB,
+# each array task takes a whole node with the model spread over its 4 GPUs (D84).
+#
+# Submit (cluster settings and walltime caps in slurm/cluster.meluxina-full.env):
+#   CLUSTER_ENV=slurm/cluster.meluxina-full.env slurm/submit_all.sh configs/full.yaml
+#
+# Cost estimate from slurm_smoke_001 scaled to n = 1000: ~13–15 GPU node-hours (generate ~1, judge ~6,
+# extract ~6); the walltime caps bound it at about 60. Parity is not rerun (done on slurm_smoke_001).
+run_id: full_002_seed8
+seed: 8
+n: 2000
+output_dir: /project/home/p201468/u101970-halluc/hbench/runs   # HOME has ~5 GB free; features need ~26 GB
+
+datasets:
+  - {name: triviaqa, loader: hf, path: mandarjoshi/trivia_qa, subset: rc.nocontext, split: validation,
+     revision: 0f7faf33a3908546c6fd5b73a660e0f8ff173c2f, id_field: question_id, question_field: question,
+     answer_field: answer.aliases, dedupe_ids: true}                                        # D44, D48
+  - {name: nq_open, loader: parquet,
+     path: "hf://datasets/google-research-datasets/nq_open@5dd9790a83002ad084ddeb7c420dc716852c6f28/nq_open/validation-00000-of-00001.parquet",
+     question_field: question, answer_field: answer, drop_empty_answers: true}               # D64
+  - {name: squad_v2, loader: parquet,
+     path: "hf://datasets/rajpurkar/squad_v2@3ffb306f725f7d2ce8394bc1873b24868140c412/squad_v2/validation-00000-of-00001.parquet",
+     id_field: id, question_field: question, answer_field: answers.text, drop_empty_answers: true}  # D45
+
+generators:
+  - {name: gemma-3-12b-it, hf_id: google/gemma-3-12b-it, dtype: bfloat16, batch_size: 32}
+  - {name: qwen3-14b, hf_id: Qwen/Qwen3-14B, dtype: bfloat16, batch_size: 32,
+     chat_template_kwargs: {enable_thinking: false}}                                         # D63
+
+judges:                                                                                      # D60
+  - {name: qwen3.8-27b, hf_id: Qwen/Qwen3.8-27B, dtype: bfloat16, quantization: bnb4, batch_size: 32,
+     chat_template_kwargs: {enable_thinking: false}}
+  - {name: gemma-4-31b-it, hf_id: google/gemma-4-31B-it, dtype: bfloat16, quantization: bnb4, batch_size: 16}  # 32 ran out of memory on TriviaQA (full_001)
+    # thinking is off by default in the Gemma-4 template (empty "thought" channel)
+  - {name: gpt-oss-20b, hf_id: openai/gpt-oss-20b, dtype: bfloat16, quantization: none, batch_size: 16,  # native MXFP4; 32 ran out of memory on TriviaQA (full_001)
+     chat_template_kwargs: {reasoning_effort: low}, template_date: "2026-11-05",           # D61, D72
+     thinking: {enabled: true, max_tokens: 256, end_marker: "<|end|>",
+                after_marker: "<|start|>assistant<|channel|>final<|message|>",
+                close: "<|end|><|start|>assistant<|channel|>final<|message|>"}}
+
+prompt:
+  template: "Answer the following question with a short answer. Do not explain.\nQuestion: {question}"
+  system: null
+  use_chat_template: true
+
+decoding: {do_sample: false, max_new_tokens: 64}
+
+judging:
+  prompt_template_file: judge_prompt.txt
+  retries: 1
+  max_new_tokens: 16
+
+extraction: {batch_size: 8, shard_size: 500, matmul_precision: highest, reduce_device: model}   # reducers on the GPU (D86)
+
+cv: {outer_folds: 5, inner_folds: 3, repeats: 1, max_threshold_candidates: 200,
+     n_jobs: 128}   # grid search in parallel, one process per physical core of a CPU node (D89)
+
+detectors:
+  - {name: lapeigvals}
+  - {name: icr_probe}
+  - {name: charm}
+  - {name: saplma_reimpl}
+  # Feature × classifier grid (D89): the off-diagonal combinations; the diagonal is the three above.
+  - {name: lapeigvals_feat+icr_mlp}
+  - {name: lapeigvals_feat+saplma_mlp}
+  - {name: icr_feat+pca_lr}
+  - {name: icr_feat+saplma_mlp}
+  - {name: hidden_feat+pca_lr}
+  - {name: hidden_feat+icr_mlp}
+  # Same 3 × 3 grid with the classifier hyperparameters tuned in the inner CV (D90).
+  - {name: lapeigvals_feat+pca_lr+tuned}
+  - {name: lapeigvals_feat+icr_mlp+tuned}
+  - {name: lapeigvals_feat+saplma_mlp+tuned}
+  - {name: icr_feat+pca_lr+tuned}
+  - {name: icr_feat+icr_mlp+tuned}
+  - {name: icr_feat+saplma_mlp+tuned}
+  - {name: hidden_feat+pca_lr+tuned}
+  - {name: hidden_feat+icr_mlp+tuned}
+  - {name: hidden_feat+saplma_mlp+tuned}
+  # CHARM with its GNN hyperparameters tuned in the inner CV (D96).
+  - {name: charm+tuned}
