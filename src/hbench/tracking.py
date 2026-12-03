@@ -188,7 +188,12 @@ def log_analysis(directory: Path, name: str, cfg: ExperimentCfg | None = None) -
                      id=rid, name=name, group="analysis", job_type="analysis", tags=["analysis"], dir=os.environ["WANDB_DIR"])
     try:
         files = _files(directory, set())
-        images = {str(f.relative_to(directory)): wandb.Image(str(f)) for f in files if f.suffix.lower() in IMAGE_EXT}
+        pics = [f for f in files if f.suffix.lower() in IMAGE_EXT]
+        try:
+            images = {str(f.relative_to(directory)): wandb.Image(str(f)) for f in pics}
+        except Exception as e:  # wandb.Image needs Pillow; the files still go in the artifact
+            print(f"W&B: figures not shown as media ({e}); they are in the artifact")
+            images = {}
         if images:
             run.log(images)
         run.log_artifact(_artifact(wandb, rid, "analysis", directory, files, {"source": str(directory)}))

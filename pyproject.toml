@@ -12,12 +12,12 @@ dependencies = [
   "accelerate==1.10.1",
   "bitsandbytes==0.50.2",
   "datasets==5.0.1",
-  "torch-geometric==2.6.1",  # CHARM (D71); 2.7+ makes BaseTransform.forward abstract, CHARM's transforms define __call__ (D79)
-  "wandb==0.30.0",  # imported at module level by CHARM's training.py; runs disabled
-  "kernels==0.17.2",  # MXFP4 kernels for gpt-oss (D60)
+  "torch-geometric==2.6.1", # CHARM (D71); 2.7+ makes BaseTransform.forward abstract, CHARM's transforms define __call__ (D79)
+  "wandb==0.30.0", # imported at module level by CHARM's training.py; runs disabled
+  "kernels==0.17.2", # MXFP4 kernels for gpt-oss (D60)
   "scikit-learn==1.6.1",
   "pandas==2.2.3",
-  "pydantic==2.12.5",  # was 2.11.3 (lapeigvals pin); kernels needs ≥ 2.12 (D73)
+  "pydantic==2.12.5", # was 2.11.3 (lapeigvals pin); kernels needs ≥ 2.12 (D73)
   "loguru==0.7.2",
   "typer>=0.12.5",
   "tqdm>=4.66.4",
@@ -27,7 +27,8 @@ dependencies = [
   "scipy>=1.13",
   "omegaconf==2.3.0",
   "psutil>=7.2.2",
-  "sentencepiece==0.2.1",  # BLEURT tokenizer: transformers converts its spm.model with it (D94)
+  "sentencepiece==0.2.1", # BLEURT tokenizer: transformers converts its spm.model with it (D94)
+  "pillow>=11",
 ]
 
 [project.scripts]
