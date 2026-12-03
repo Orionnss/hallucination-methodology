@@ -62,6 +62,22 @@ def test_report_stage(make_cfg):
     assert (pd.read_csv(t / "labelling.csv")["n"] == 90).all()
     assert "Reference probes" in (t / "auroc.tex").read_text() and "| *Reference probes" in s
 
+    # W&B hook (D99/D100): no call with tracking off (make_cfg's default); with it on, one call, after
+    # the report is on disk.
+    import hbench.tracking
+
+    calls = []
+    orig = hbench.tracking.log_run
+    try:
+        hbench.tracking.log_run = lambda c: calls.append((c.run_id, (out / "summary.md").exists())) or "id"
+        assert not cfg.tracking.enabled
+        report.run(cfg)
+        assert calls == []
+        report.run(cfg.model_copy(update={"tracking": cfg.tracking.model_copy(update={"enabled": True})}))
+        assert calls == [(cfg.run_id, True)]
+    finally:
+        hbench.tracking.log_run = orig
+
 
 def test_report_groups_order():
     from hbench.stages.report import order_by_group, to_markdown

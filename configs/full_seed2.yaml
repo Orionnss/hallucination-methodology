@@ -81,3 +81,6 @@ detectors:
   - {name: hidden_feat+saplma_mlp+tuned}
   # CHARM with its GNN hyperparameters tuned in the inner CV (D96).
   - {name: charm+tuned}
+
+# W&B: report and seeds log the finished run automatically (D99, D100); key in ~/.netrc. Features are never uploaded.
+tracking: {enabled: true}

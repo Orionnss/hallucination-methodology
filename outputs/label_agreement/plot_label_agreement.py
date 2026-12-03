@@ -91,3 +91,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    from hbench.tracking import log_plots  # figures also go to W&B (D101; HBENCH_WANDB=0 skips)
+
+    log_plots(OUT)

@@ -130,6 +130,15 @@ class LabellingCfg(_Strict):
     bleurt: BleurtCfg = Field(default_factory=BleurtCfg)
 
 
+class TrackingCfg(_Strict):
+    """Weights & Biases logging of finished runs (D99). Off by default; `hbench track` logs a run
+    whatever this says. The API key comes from ~/.netrc (machine api.wandb.ai), never from the config."""
+
+    enabled: bool = False  # True → `report` and `seeds` log their run when they finish
+    project: str = "hbench"
+    entity: str | None = None  # None → the key's default entity
+
+
 class DetectorCfg(_Strict):
     name: str
     params: dict[str, Any] = Field(default_factory=dict)
@@ -152,6 +161,7 @@ class ExperimentCfg(_Strict):
     cv: CVCfg = Field(default_factory=CVCfg)
     detectors: list[DetectorCfg] = Field(default_factory=list)
     labelling: LabellingCfg = Field(default_factory=LabellingCfg)
+    tracking: TrackingCfg = Field(default_factory=TrackingCfg)
 
     @model_validator(mode="after")
     def _check(self) -> "ExperimentCfg":

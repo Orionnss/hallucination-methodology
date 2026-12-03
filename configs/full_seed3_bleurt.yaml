@@ -86,3 +86,6 @@ detectors:
   - {name: charm+tuned}
 
 labelling: {method: bleurt}   # D94: y from BLEURT-20 against the references (threshold 0.5)
+
+# W&B: report and seeds log the finished run automatically (D99, D100); key in ~/.netrc. Features are never uploaded.
+tracking: {enabled: true}

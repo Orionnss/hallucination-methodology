@@ -43,3 +43,6 @@ detectors:
   - {name: lapeigvals}
   - {name: icr_probe}
   - {name: charm}
+
+# W&B: report and seeds log the finished run automatically (D99, D100); key in ~/.netrc. Features are never uploaded.
+tracking: {enabled: true}

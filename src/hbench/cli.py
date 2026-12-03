@@ -109,10 +109,64 @@ def seeds(
     from hbench.stages import seeds as st
 
     cfgs = [load_config(c) for c in config]
+    out_dir = st.run(cfgs, _seeds_out(cfgs, out))
+    print(out_dir)
+    if min(cfgs, key=lambda c: c.seed).tracking.enabled:  # D99
+        from hbench.tracking import log_seeds
+
+        print(f"W&B run {log_seeds(cfgs, out_dir)}")
+
+
+def _seeds_out(cfgs, out: Optional[str]):
+    from pathlib import Path
+
+    if out:
+        return Path(out)
     first = min(cfgs, key=lambda c: c.seed)
     m = first.labelling.method
-    default = first.run_dir.parent / (f"{first.run_id}_seeds" + ("" if m == "judges" else f"_{m}"))
-    print(st.run(cfgs, Path(out) if out else default))
+    return first.run_dir.parent / (f"{first.run_id}_seeds" + ("" if m == "judges" else f"_{m}"))
+
+
+@app.command()
+def track(
+    config: list[str] = typer.Option(..., "--config", "-c", help="Experiment YAML (repeatable: one W&B run each)"),
+) -> None:
+    """Log finished runs to W&B (D99): config, metric tables and every run file except the features.
+    Logs whatever `tracking.enabled` says; nothing is recomputed. Re-logging updates the same W&B run."""
+    from hbench.tracking import log_run
+
+    for c in config:
+        print(f"{c}: W&B run {log_run(load_config(c))}")
+
+
+@app.command("track-seeds")
+def track_seeds(
+    config: list[str] = typer.Option(..., "--config", "-c", help="One experiment YAML per seed (repeatable)"),
+    out: Optional[str] = typer.Option(None, help="The seeds output directory (default: as `seeds`)"),
+) -> None:
+    """Log an existing `seeds` output directory to W&B (D99)."""
+    from hbench.tracking import log_seeds
+
+    cfgs = [load_config(c) for c in config]
+    d = _seeds_out(cfgs, out)
+    if not (d / "summary.md").exists():
+        raise typer.BadParameter(f"{d} has no summary.md: run `hbench seeds` first")
+    print(f"W&B run {log_seeds(cfgs, d)}")
+
+
+@app.command("track-analysis")
+def track_analysis(
+    directory: str = typer.Argument(..., help="Analysis directory, e.g. outputs/ranking_impact"),
+    name: Optional[str] = typer.Option(None, help="W&B run name (default: the directory name)"),
+    config: Optional[str] = typer.Option(None, "--config", "-c", help="Experiment YAML for the W&B project/entity and output_dir"),
+) -> None:
+    """Log an analysis directory (figures, tables, scripts) to W&B (D99)."""
+    from pathlib import Path
+
+    from hbench.tracking import log_analysis
+
+    d = Path(directory)
+    print(f"W&B run {log_analysis(d, name or d.resolve().name, load_config(config) if config else None)}")
 
 
 @app.command()

@@ -79,3 +79,19 @@ def make_cfg(tmp_path, tiny_models):
         return p
 
     return _make
+
+
+@pytest.fixture(autouse=True)
+def _no_wandb_network(monkeypatch):
+    """Configs enable W&B tracking (D100): tests must never reach W&B. A test that needs wandb
+    (test_tracking.py) installs its own fake module over this one."""
+    import sys
+    import types
+
+    mod = types.ModuleType("wandb")
+
+    def _blocked(*a, **k):
+        raise RuntimeError("wandb is blocked in tests; use the fake_wandb fixture")
+
+    mod.init = _blocked
+    monkeypatch.setitem(sys.modules, "wandb", mod)

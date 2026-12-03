@@ -59,3 +59,9 @@ fig.subplots_adjust(left=0.30, right=0.97, top=0.80, bottom=0.04)
 out = "outputs/analysis/bleurt_predictability_heatmap.png"
 fig.savefig(out, facecolor="white")
 print(out)
+
+from pathlib import Path  # noqa: E402
+
+from hbench.tracking import log_plots  # noqa: E402  figures also go to W&B (D101; HBENCH_WANDB=0 skips)
+
+log_plots(Path(out).parent)

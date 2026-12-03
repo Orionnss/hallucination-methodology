@@ -390,6 +390,10 @@ def run(cfg: ExperimentCfg) -> Path:
 
     (out / "summary.md").write_text(_summary(cfg, paths, m_all, md_tables, pooled, lab, tt, wx, js, fl, detectors, cross_md))
     logger.info(f"report: written to {out}")
+    if cfg.tracking.enabled:  # D99: after the report is on disk, so a W&B failure loses nothing
+        from hbench.tracking import log_run
+
+        logger.info(f"report: logged to W&B as {log_run(cfg)}")
     return out
 
 
