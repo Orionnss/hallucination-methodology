@@ -20,6 +20,7 @@ class DetectorSpec:
     adjust_grid: Callable[[dict, np.ndarray], dict] | None = None  # label-free grid adjustment from the features
     group: str = "published"  # report group: published | reimplemented | reference | cross (D89) | tuned (D90, D96)
     max_jobs: int | None = None  # cap on cv.n_jobs for this detector (memory, D96); results do not depend on it
+    gpu: bool = False  # evaluated on GPU nodes (`evaluate --only gpu`, D102); without CUDA it still runs, slowly, on the CPU
 
 
 REGISTRY: dict[str, DetectorSpec] = {

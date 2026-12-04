@@ -69,8 +69,18 @@ def pooled_hash(cell_hashes: list[str]) -> str:
     return stable_hash(["pooled-v1", cell_hashes])
 
 
+def selected(name: str, detectors: list[str] | None, only: str) -> bool:
+    """`only`: "all", or "cpu" / "gpu" to split the detectors between CPU and GPU jobs (DetectorSpec.gpu, D102)."""
+    if detectors and name not in detectors:
+        return False
+    if only not in ("all", "cpu", "gpu"):
+        raise ValueError(f"evaluate: --only must be all, cpu or gpu, not {only!r}")
+    return only == "all" or get_detector(name).gpu == (only == "gpu")
+
+
 def run(
-    cfg: ExperimentCfg, detectors: list[str] | None = None, generators: list[str] | None = None, datasets: list[str] | None = None
+    cfg: ExperimentCfg, detectors: list[str] | None = None, generators: list[str] | None = None, datasets: list[str] | None = None,
+    only: str = "all",
 ) -> None:
     """Pooled tuning and training (D92). For each generator and outer fold f, one classifier is tuned
     (inner CV, stratified by dataset × label), thresholded (τ from the pooled inner out-of-fold
@@ -92,7 +102,7 @@ def run(
         ds = np.concatenate([np.full(len(lab), k) for k, (_, lab, _) in enumerate(cells)])
         strata = ds * 2 + y  # inner folds stratified by dataset × label
         for det in cfg.detectors:
-            if detectors and det.name not in detectors:
+            if not selected(det.name, detectors, only):
                 continue
             mpaths = [paths.metrics(det.name, g.name, dn) for dn, _, _ in cells]
             spec = get_detector(det.name)

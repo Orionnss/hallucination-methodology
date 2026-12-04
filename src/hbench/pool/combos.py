@@ -18,6 +18,8 @@ Heads (their own preprocessing kept):
 - pca_lr: lapeigvals' PCA(512) + balanced logistic regression (D70).
 - icr_mlp: ICR's `ICRProbe` MLP with our training loop from their paper (D68).
 - saplma_mlp: SAPLMA's 256-128-64 MLP, inputs standardised in the training fold (D81).
+- tabicl: TabICL, a pretrained tabular foundation model at its defaults (not a published detector's
+  classifier; one detector per view, group "cross", run on GPU nodes; D102).
 """
 
 from __future__ import annotations
@@ -114,15 +116,62 @@ class _SaplmaMLP:
         return self.m.predict_proba(Z[:, None, :])
 
 
-HEADS: dict[str, type] = {"pca_lr": _PcaLR, "icr_mlp": _IcrMLP, "saplma_mlp": _SaplmaMLP}
+def _tabicl_device() -> str:
+    """One GPU per inner-CV worker process, spread over the node's GPUs as for CHARM (D96); CPU without CUDA."""
+    import os
+
+    import torch
+
+    if not torch.cuda.is_available():
+        return "cpu"
+    n = torch.cuda.device_count()
+    return f"cuda:{os.getpid() % n}" if n > 1 else "cuda"
+
+
+class _TabICL:
+    """TabICL (Qu et al., 2025; soda-inria/tabicl 2.2.1, TabICLv2 checkpoint; D102): a pretrained tabular
+    foundation model that classifies by in-context learning, so nothing is trained or tuned (its
+    defaults). Inputs wider than `max_features` are reduced by StandardScaler + PCA fitted on the
+    training fold: the cost grows about linearly with the width (one fit + prediction on ~1,600 + 800
+    rows: 0.5 s at 48 features, 1.8 s at 256, 42 s at 5,120 on one GPU; 35 s / 134 s on one CPU thread)."""
+
+    def __init__(self, seed: int, max_features: int = 256, n_estimators: int = 8):
+        self.seed, self.max_features, self.n_estimators = seed, max_features, n_estimators
+
+    def _reduce(self, Z):
+        Z = np.asarray(Z, dtype=np.float32)
+        return Z if self.reducer is None else self.reducer.transform(Z).astype(np.float32)
+
+    def fit(self, Z, y):
+        from sklearn.decomposition import PCA
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        from tabicl import TabICLClassifier
+
+        Z = np.asarray(Z, dtype=np.float32)
+        self.reducer = None
+        if Z.shape[1] > self.max_features:
+            self.reducer = make_pipeline(StandardScaler(), PCA(n_components=min(self.max_features, len(Z)), random_state=self.seed)).fit(Z)
+        self.m = TabICLClassifier(n_estimators=self.n_estimators, random_state=self.seed, device=_tabicl_device(), verbose=False)
+        self.m.fit(self._reduce(Z), np.asarray(y))
+        return self
+
+    def predict_proba(self, Z):
+        return self.m.predict_proba(self._reduce(Z))[:, list(self.m.classes_).index(1)]
+
+
+HEADS: dict[str, type] = {"pca_lr": _PcaLR, "icr_mlp": _IcrMLP, "saplma_mlp": _SaplmaMLP, "tabicl": _TabICL}
+GPU_HEADS = {"tabicl"}  # their detectors run on GPU nodes (D102): DetectorSpec.gpu, `evaluate --only gpu`
+GPU_MAX_JOBS = 8  # inner-CV workers per GPU node: 2 per A100-40GB (peak ~10-12 GiB each at 256 features)
 
 # Tuned variants (D90): classifier hyperparameters selected in the inner CV, jointly with the view's
 # own grid. Each grid contains the published value (PCA 512; ICR lr 5e-4, 50 epochs; SAPLMA lr 1e-3,
-# 5 epochs), the defaults of the heads above.
+# 5 epochs), the defaults of the heads above. A head with an empty grid gets no tuned variant (TabICL: D102).
 HEAD_GRIDS: dict[str, dict[str, list]] = {
     "pca_lr": {"pca_dim": [8, 16, 32, 64, 128, 256, 512]},  # 8, 16 added in D93
     "icr_mlp": {"lr": [1e-4, 5e-4, 1e-3], "epochs": [25, 50, 100]},
     "saplma_mlp": {"lr": [1e-4, 1e-3, 1e-2], "epochs": [5, 20, 50]},
+    "tabicl": {},
 }
 TUNED = "tuned"
 
@@ -167,15 +216,19 @@ def is_tuned(name: str) -> bool:
 
 def register(registry: dict, spec_cls) -> None:
     """Registers the off-diagonal combinations with the published classifier settings (group
-    "cross", D89) and all 9 combinations with tuned classifier settings (group "tuned", D90)."""
+    "cross", D89), the 9 published-head combinations with tuned classifier settings (group "tuned",
+    D90), and each view with TabICL at its defaults (group "cross", GPU, D102)."""
     views = _views()
     diagonal = set(PUBLISHED.values())
     for vname, view in views.items():
         for head in HEADS:
             clf = partial(ComboClassifier, view, head)
+            gpu = {"gpu": True, "max_jobs": GPU_MAX_JOBS} if head in GPU_HEADS else {}
             if (vname, head) not in diagonal:
                 name = combo_name(vname, head)
-                registry[name] = spec_cls(name, view.extractor, clf, dict(view.default_grid), adjust_grid=view.adjust_grid, group="cross")
+                registry[name] = spec_cls(name, view.extractor, clf, dict(view.default_grid), adjust_grid=view.adjust_grid, group="cross", **gpu)
+            if not HEAD_GRIDS[head]:
+                continue
             name = combo_name(vname, head, tuned=True)
             registry[name] = spec_cls(name, view.extractor, clf, {**view.default_grid, **HEAD_GRIDS[head]},
                                       adjust_grid=view.adjust_grid, group="tuned")

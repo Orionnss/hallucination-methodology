@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Train and evaluate every detector on an alternative labelling (BLEURT D94, exact match D97, containment D98) for
 # runs whose generations, features and labels already exist. Per config and generator: one CPU evaluate job for
-# every detector except charm+tuned (as the BLEURT runs), then charm+tuned on a GPU node (D96: its grid workers are
-# spread over the 4 GPUs), then one report job per config once all evaluate jobs are done.
+# every CPU detector except charm+tuned (as the BLEURT runs), then one GPU job for charm+tuned (D96: its grid workers
+# are spread over the 4 GPUs) and the GPU detectors (*+tabicl, D102), then one report job per config once all
+# evaluate jobs are done.
 # Usage: slurm/submit_labelset_eval.sh configs/full_contains.yaml configs/full_seed1_exact.yaml ...
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,16 +16,20 @@ for c in "$@"; do
   tag=$(basename "$c" .yaml)
   dets=$(grep -oP '^\s*- \{name: \K[^,}]+(?=\})' "$c" | grep -v '^charm+tuned$' | sed 's/^/--detector /' | tr '\n' ' ')
   grep -q 'name: charm+tuned' "$c" && charmt=1 || charmt=0
+  # GPU job: charm+tuned (D96) and the GPU detectors (*+tabicl, D102; `--only gpu` selects them, none → no-op).
+  gcmd=""
+  [ $charmt = 1 ] && gcmd="uv run --frozen hbench evaluate -c $c --generator GEN --detector charm+tuned && "
+  grep -q '+tabicl}' "$c" && gcmd="${gcmd}uv run --frozen hbench evaluate -c $c --generator GEN $dets --only gpu && "
   deps=()
   for g in "${GENS[@]}"; do
     jc=$(sbatch --parsable -A "$ACC" -p cpu -q default -N1 -n1 -c256 --mem=480G -t 24:00:00 \
       -J "hb-eval-$tag-$g" -o "slurm/logs/eval-$tag-$g-%j.log" \
-      --wrap "$ENVS; exec uv run --frozen hbench evaluate -c $c --generator $g $dets")
+      --wrap "$ENVS; exec uv run --frozen hbench evaluate -c $c --generator $g $dets --only cpu")
     deps+=("$jc")
-    if [ $charmt = 1 ]; then
+    if [ -n "$gcmd" ]; then
       jg=$(sbatch --parsable -A "$ACC" -p gpu -q default -N1 --gres=gpu:4 --cpus-per-task=128 --mem=480G -t 04:00:00 \
-        -d "afterok:$jc" -J "hb-eval-charmt-$tag-$g" -o "slurm/logs/eval-charmt-$tag-$g-%j.log" \
-        --wrap "$ENVS; exec uv run --frozen hbench evaluate -c $c --generator $g --detector charm+tuned")
+        -d "afterok:$jc" -J "hb-eval-gpu-$tag-$g" -o "slurm/logs/eval-gpu-$tag-$g-%j.log" \
+        --wrap "$ENVS; ${gcmd//GEN/$g}true")
       deps+=("$jg")
     fi
   done

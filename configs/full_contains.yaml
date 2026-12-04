@@ -82,6 +82,10 @@ detectors:
   - {name: hidden_feat+saplma_mlp+tuned}
   # CHARM with its GNN hyperparameters tuned in the inner CV (D96).
   - {name: charm+tuned}
+  # TabICL, a tabular foundation model, as a 4th classifier on each feature; GPU nodes (D102).
+  - {name: lapeigvals_feat+tabicl}
+  - {name: icr_feat+tabicl}
+  - {name: hidden_feat+tabicl}
 
 labelling: {method: contains}   # D98: correct iff a SQuAD-normalised reference appears in the answer as whole words
 

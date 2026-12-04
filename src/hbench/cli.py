@@ -81,12 +81,13 @@ def evaluate(
     detector: Optional[list[str]] = NamesOpt,
     generator: Optional[list[str]] = NamesOpt,
     dataset: Optional[list[str]] = NamesOpt,
+    only: str = typer.Option("all", help="all | cpu | gpu: only the detectors that run on CPU or on GPU nodes (D102)"),
 ) -> None:
     from hbench.stages import evaluate as st
 
     cfg = load_config(config)
     save_run_provenance(cfg, "evaluate")
-    st.run(cfg, detectors=detector, generators=generator, datasets=dataset)
+    st.run(cfg, detectors=detector, generators=generator, datasets=dataset, only=only)
 
 
 @app.command()
@@ -185,7 +186,7 @@ def parity(
 
 
 @app.command()
-def units(config: str = ConfigOpt, stage: str = typer.Option(..., help="generate | judge | extract | evaluate | parity")) -> None:
+def units(config: str = ConfigOpt, stage: str = typer.Option(..., help="generate | judge | extract | evaluate | evaluate-gpu | parity")) -> None:
     """Print one work unit per line (tab-separated names), for SLURM array jobs."""
     cfg = load_config(config)
     cells = [(g.name, d.name) for g in cfg.generators for d in cfg.datasets]
@@ -193,6 +194,10 @@ def units(config: str = ConfigOpt, stage: str = typer.Option(..., help="generate
         rows = cells
     elif stage == "evaluate":  # datasets are pooled per generator (D92)
         rows = [(g.name,) for g in cfg.generators]
+    elif stage == "evaluate-gpu":  # the GPU detectors (D102); no unit when the config has none
+        from hbench.pool.registry import get_detector
+
+        rows = [(g.name,) for g in cfg.generators] if any(get_detector(d.name).gpu for d in cfg.detectors) else []
     elif stage == "judge":
         rows = [(j.name, g, d) for j in cfg.judges for g, d in cells]
     elif stage == "parity":

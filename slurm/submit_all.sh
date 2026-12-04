@@ -55,8 +55,13 @@ J_SAMPLE=""; J_GEN=""; J_JUDGE=""; J_AGG=""; J_EXT=""; J_EVAL=""
 [ -z "${SKIP_extract:-}" ]   && J_EXT=$(array extract "$TIME_EXTRACT" "$J_GEN" "${gpu[@]}")
 EVAL_DEP=$(IFS=:; echo "${J_AGG}${J_AGG:+${J_EXT:+:}}${J_EXT}")
 [ -z "${SKIP_evaluate:-}" ]  && J_EVAL=$(array evaluate "$TIME_EVALUATE" "$EVAL_DEP" "${evalres[@]}")
-J_REP=""; [ -z "${SKIP_report:-}" ] && J_REP=$(single report "$J_EVAL")
+# GPU detectors (D102, e.g. *+tabicl) in their own GPU array, in parallel with the CPU one; none → no job.
+J_EVALG=""
+if [ -z "${SKIP_evaluate:-}" ] && [ "$(units evaluate-gpu)" -gt 0 ]; then
+  J_EVALG=$(array evaluate-gpu "${TIME_EVALUATE_GPU:-04:00:00}" "$EVAL_DEP" "${gpu[@]}")
+fi
+J_REP=""; [ -z "${SKIP_report:-}" ] && J_REP=$(single report "$(IFS=:; echo "${J_EVAL}${J_EVAL:+${J_EVALG:+:}}${J_EVALG}")")
 # Parity tests (D65): after sample (they compare against stored answers when generate is done).
 J_PAR=""
 [ -n "${WITH_PARITY:-}" ] && J_PAR=$(array parity "$TIME_PARITY" "$J_GEN" "${gpu[@]}")
-echo "run $RUN: sample=$J_SAMPLE generate=$J_GEN judge=$J_JUDGE aggregate=$J_AGG extract=$J_EXT evaluate=$J_EVAL report=$J_REP parity=$J_PAR"
+echo "run $RUN: sample=$J_SAMPLE generate=$J_GEN judge=$J_JUDGE aggregate=$J_AGG extract=$J_EXT evaluate=$J_EVAL evaluate-gpu=$J_EVALG report=$J_REP parity=$J_PAR"

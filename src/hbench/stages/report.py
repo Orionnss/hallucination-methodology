@@ -225,7 +225,7 @@ def cross_section(m: pd.DataFrame, cells: list[tuple[str, str]], tables: Path, t
     published_pairs = set(PUBLISHED.values())
     prefix = "tuned_grid" if tuned else "cross"
     if tuned:
-        grids = "; ".join(f"{h}: " + ", ".join(f"{k} ∈ {{{', '.join(str(x) for x in v)}}}" for k, v in g.items()) for h, g in HEAD_GRIDS.items())
+        grids = "; ".join(f"{h}: " + ", ".join(f"{k} ∈ {{{', '.join(str(x) for x in v)}}}" for k, v in g.items()) for h, g in HEAD_GRIDS.items() if g)
         lines = ["## Feature × classifier grid, tuned classifiers", "",
                  "As the grid above, but the classifier hyperparameters are selected in the inner CV, jointly with the feature's "
                  f"own selection ({grids}; each grid contains the published value). † = the published pairing, tuned. "
@@ -234,7 +234,9 @@ def cross_section(m: pd.DataFrame, cells: list[tuple[str, str]], tables: Path, t
         lines = ["## Feature × classifier grid", "",
                  "Each row = one stored feature (with its own selection: k and layer for lapeigvals, layer for the hidden state) "
                  "fed to one published classifier with its published settings. Diagonal (†) = the published detector. Mean ± std "
-                 "over the outer folds; best mean per column in bold. Descriptive only: no significance tests (D89).", ""]
+                 "over the outer folds; best mean per column in bold. Descriptive only: no significance tests (D89)."
+                 + (" The tabicl column is TabICL, a pretrained tabular foundation model at its defaults, inputs above 256 features "
+                    "reduced by PCA in the training fold (D102)." if "tabicl" in heads else ""), ""]
     dagger = lambda v, h: " †" if (v, h) in published_pairs else ""
     for metric in TEST_METRICS:
         order = [name[(v, h)] for v in feats for h in heads if (v, h) in name]
