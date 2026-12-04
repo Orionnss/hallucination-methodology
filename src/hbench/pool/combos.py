@@ -117,15 +117,19 @@ class _SaplmaMLP:
 
 
 def _tabicl_device() -> str:
-    """One GPU per inner-CV worker process, spread over the node's GPUs as for CHARM (D96); CPU without CUDA."""
+    """One GPU per inner-CV worker process, spread over the node's GPUs as for CHARM (D96); CPU without CUDA.
+    The chosen GPU is also made the process's current device: TabICL's memory check calls
+    torch.cuda.synchronize() / empty_cache() without a device, i.e. on the current one, and a model on
+    another GPU then fails with "illegal memory access" (MeluXina job 5532143, D102)."""
     import os
 
     import torch
 
     if not torch.cuda.is_available():
         return "cpu"
-    n = torch.cuda.device_count()
-    return f"cuda:{os.getpid() % n}" if n > 1 else "cuda"
+    i = os.getpid() % torch.cuda.device_count()
+    torch.cuda.set_device(i)
+    return f"cuda:{i}"
 
 
 class _TabICL:

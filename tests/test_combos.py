@@ -186,3 +186,20 @@ def test_evaluate_only_splits_cpu_and_gpu():
     assert not selected("icr_feat+tabicl", ["icr_probe"], "gpu")
     with pytest.raises(ValueError):
         selected("icr_probe", None, "tpu")
+
+
+def test_tabicl_device_is_also_the_current_device(monkeypatch):
+    """On a multi-GPU node each worker uses GPU pid % n and makes it the current device (job 5532143)."""
+    import os
+
+    import torch
+
+    from hbench.pool.combos import _tabicl_device
+
+    current = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 4)
+    monkeypatch.setattr(torch.cuda, "set_device", lambda i: current.append(i))
+    assert _tabicl_device() == f"cuda:{os.getpid() % 4}" and current == [os.getpid() % 4]
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    assert _tabicl_device() == "cpu" and len(current) == 1
