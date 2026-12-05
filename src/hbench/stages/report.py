@@ -235,8 +235,9 @@ def cross_section(m: pd.DataFrame, cells: list[tuple[str, str]], tables: Path, t
                  "Each row = one stored feature (with its own selection: k and layer for lapeigvals, layer for the hidden state) "
                  "fed to one published classifier with its published settings. Diagonal (†) = the published detector. Mean ± std "
                  "over the outer folds; best mean per column in bold. Descriptive only: no significance tests (D89)."
-                 + (" The tabicl column is TabICL, a pretrained tabular foundation model at its defaults, inputs above 256 features "
-                    "reduced by PCA in the training fold (D102)." if "tabicl" in heads else ""), ""]
+                 + (" The tabicl and tabpfn columns are TabICL and TabPFN v2, pretrained tabular foundation models at their "
+                    "defaults, inputs above 256 features reduced by PCA in the training fold (D102, D103)."
+                    if {"tabicl", "tabpfn"} & set(heads) else ""), ""]
     dagger = lambda v, h: " †" if (v, h) in published_pairs else ""
     for metric in TEST_METRICS:
         order = [name[(v, h)] for v in feats for h in heads if (v, h) in name]

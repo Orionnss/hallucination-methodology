@@ -88,6 +88,10 @@ detectors:
   - {name: lapeigvals_feat+tabicl}
   - {name: icr_feat+tabicl}
   - {name: hidden_feat+tabicl}
+  # TabPFN v2, a tabular foundation model, as a 5th classifier on each feature; GPU nodes (D103).
+  - {name: lapeigvals_feat+tabpfn}
+  - {name: icr_feat+tabpfn}
+  - {name: hidden_feat+tabpfn}
 
 labelling: {method: contains}   # D98: correct iff a SQuAD-normalised reference appears in the answer as whole words
 

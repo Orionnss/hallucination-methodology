@@ -30,6 +30,7 @@ dependencies = [
   "sentencepiece==0.2.1", # BLEURT tokenizer: transformers converts its spm.model with it (D94)
   "pillow>=11",
   "tabicl==2.2.1",
+  "tabpfn==10.3.0",
 ]
 
 [project.scripts]

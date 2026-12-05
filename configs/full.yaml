@@ -83,6 +83,10 @@ detectors:
   - {name: lapeigvals_feat+tabicl}
   - {name: icr_feat+tabicl}
   - {name: hidden_feat+tabicl}
+  # TabPFN v2, a tabular foundation model, as a 5th classifier on each feature; GPU nodes (D103).
+  - {name: lapeigvals_feat+tabpfn}
+  - {name: icr_feat+tabpfn}
+  - {name: hidden_feat+tabpfn}
 
 # W&B: report and seeds log the finished run automatically (D99, D100); key in ~/.netrc. Features are never uploaded.
 tracking: {enabled: true}

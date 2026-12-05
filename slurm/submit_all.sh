@@ -55,7 +55,7 @@ J_SAMPLE=""; J_GEN=""; J_JUDGE=""; J_AGG=""; J_EXT=""; J_EVAL=""
 [ -z "${SKIP_extract:-}" ]   && J_EXT=$(array extract "$TIME_EXTRACT" "$J_GEN" "${gpu[@]}")
 EVAL_DEP=$(IFS=:; echo "${J_AGG}${J_AGG:+${J_EXT:+:}}${J_EXT}")
 [ -z "${SKIP_evaluate:-}" ]  && J_EVAL=$(array evaluate "$TIME_EVALUATE" "$EVAL_DEP" "${evalres[@]}")
-# GPU detectors (D102, e.g. *+tabicl) in their own GPU array, in parallel with the CPU one; none → no job.
+# GPU detectors (D102, D103: *+tabicl, *+tabpfn) in their own GPU array, in parallel with the CPU one; none → no job.
 J_EVALG=""
 if [ -z "${SKIP_evaluate:-}" ] && [ "$(units evaluate-gpu)" -gt 0 ]; then
   J_EVALG=$(array evaluate-gpu "${TIME_EVALUATE_GPU:-04:00:00}" "$EVAL_DEP" "${gpu[@]}")

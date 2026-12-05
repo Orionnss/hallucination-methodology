@@ -20,6 +20,7 @@ Heads (their own preprocessing kept):
 - saplma_mlp: SAPLMA's 256-128-64 MLP, inputs standardised in the training fold (D81).
 - tabicl: TabICL, a pretrained tabular foundation model at its defaults (not a published detector's
   classifier; one detector per view, group "cross", run on GPU nodes; D102).
+- tabpfn: TabPFN v2, another one, set up identically (D103).
 """
 
 from __future__ import annotations
@@ -116,7 +117,7 @@ class _SaplmaMLP:
         return self.m.predict_proba(Z[:, None, :])
 
 
-def _tabicl_device() -> str:
+def _fm_device() -> str:
     """One GPU per inner-CV worker process, spread over the node's GPUs as for CHARM (D96); CPU without CUDA.
     The chosen GPU is also made the process's current device: TabICL's memory check calls
     torch.cuda.synchronize() / empty_cache() without a device, i.e. on the current one, and a model on
@@ -132,15 +133,16 @@ def _tabicl_device() -> str:
     return f"cuda:{i}"
 
 
-class _TabICL:
-    """TabICL (Qu et al., 2025; soda-inria/tabicl 2.2.1, TabICLv2 checkpoint; D102): a pretrained tabular
-    foundation model that classifies by in-context learning, so nothing is trained or tuned (its
-    defaults). Inputs wider than `max_features` are reduced by StandardScaler + PCA fitted on the
-    training fold: the cost grows about linearly with the width (one fit + prediction on ~1,600 + 800
-    rows: 0.5 s at 48 features, 1.8 s at 256, 42 s at 5,120 on one GPU; 35 s / 134 s on one CPU thread)."""
+class _TabularFM:
+    """A pretrained tabular foundation model that classifies by in-context learning, so nothing is
+    trained or tuned (its defaults). Inputs wider than `max_features` are reduced by StandardScaler +
+    PCA fitted on the training fold, identically for every such head (D102, D103)."""
 
     def __init__(self, seed: int, max_features: int = 256, n_estimators: int = 8):
         self.seed, self.max_features, self.n_estimators = seed, max_features, n_estimators
+
+    def _model(self):
+        raise NotImplementedError
 
     def _reduce(self, Z):
         Z = np.asarray(Z, dtype=np.float32)
@@ -150,13 +152,12 @@ class _TabICL:
         from sklearn.decomposition import PCA
         from sklearn.pipeline import make_pipeline
         from sklearn.preprocessing import StandardScaler
-        from tabicl import TabICLClassifier
 
         Z = np.asarray(Z, dtype=np.float32)
         self.reducer = None
         if Z.shape[1] > self.max_features:
             self.reducer = make_pipeline(StandardScaler(), PCA(n_components=min(self.max_features, len(Z)), random_state=self.seed)).fit(Z)
-        self.m = TabICLClassifier(n_estimators=self.n_estimators, random_state=self.seed, device=_tabicl_device(), verbose=False)
+        self.m = self._model()
         self.m.fit(self._reduce(Z), np.asarray(y))
         return self
 
@@ -164,18 +165,45 @@ class _TabICL:
         return self.m.predict_proba(self._reduce(Z))[:, list(self.m.classes_).index(1)]
 
 
-HEADS: dict[str, type] = {"pca_lr": _PcaLR, "icr_mlp": _IcrMLP, "saplma_mlp": _SaplmaMLP, "tabicl": _TabICL}
-GPU_HEADS = {"tabicl"}  # their detectors run on GPU nodes (D102): DetectorSpec.gpu, `evaluate --only gpu`
+class _TabICL(_TabularFM):
+    """TabICL (Qu et al., 2025; soda-inria/tabicl 2.2.1, TabICLv2 checkpoint; D102), 8 estimators (its
+    default). Cost grows about linearly with the width (one fit + prediction on ~1,600 + 800 rows: 0.5 s
+    at 48 features, 1.8 s at 256, 42 s at 5,120 on one GPU; 35 s / 134 s on one CPU thread)."""
+
+    def _model(self):
+        from tabicl import TabICLClassifier
+
+        return TabICLClassifier(n_estimators=self.n_estimators, random_state=self.seed, device=_fm_device(), verbose=False)
+
+
+class _TabPFN(_TabularFM):
+    """TabPFN v2 (Hollmann et al., 2025; PriorLabs tabpfn 10.3.0, v2 classifier checkpoint
+    `tabpfn-v2-classifier-finetuned-zk73skhh.ckpt`, the package's v2 default; D103), with the package's
+    v2 defaults; 8 estimators, as `n_estimators="auto"` resolves for v2 at ≤ 500 features. v2 rather
+    than 3.5: no licence gate, and the version of the prior work (Belikova et al., SIGIR 2025). One fit +
+    prediction on 1,600 + 800 rows: 5.2 s, 2.7 GiB at 256 features on an RTX 4080."""
+
+    def _model(self):
+        from tabpfn import TabPFNClassifier
+        from tabpfn.constants import ModelVersion
+
+        return TabPFNClassifier.create_default_for_version(ModelVersion.V2, n_estimators=self.n_estimators, random_state=self.seed,
+                                                           device=_fm_device())
+
+
+HEADS: dict[str, type] = {"pca_lr": _PcaLR, "icr_mlp": _IcrMLP, "saplma_mlp": _SaplmaMLP, "tabicl": _TabICL, "tabpfn": _TabPFN}
+GPU_HEADS = {"tabicl", "tabpfn"}  # their detectors run on GPU nodes (D102): DetectorSpec.gpu, `evaluate --only gpu`
 GPU_MAX_JOBS = 8  # inner-CV workers per GPU node: 2 per A100-40GB (peak ~10-12 GiB each at 256 features)
 
 # Tuned variants (D90): classifier hyperparameters selected in the inner CV, jointly with the view's
 # own grid. Each grid contains the published value (PCA 512; ICR lr 5e-4, 50 epochs; SAPLMA lr 1e-3,
-# 5 epochs), the defaults of the heads above. A head with an empty grid gets no tuned variant (TabICL: D102).
+# 5 epochs), the defaults of the heads above. A head with an empty grid gets no tuned variant (TabICL, TabPFN: D102, D103).
 HEAD_GRIDS: dict[str, dict[str, list]] = {
     "pca_lr": {"pca_dim": [8, 16, 32, 64, 128, 256, 512]},  # 8, 16 added in D93
     "icr_mlp": {"lr": [1e-4, 5e-4, 1e-3], "epochs": [25, 50, 100]},
     "saplma_mlp": {"lr": [1e-4, 1e-3, 1e-2], "epochs": [5, 20, 50]},
     "tabicl": {},
+    "tabpfn": {},
 }
 TUNED = "tuned"
 
@@ -221,7 +249,7 @@ def is_tuned(name: str) -> bool:
 def register(registry: dict, spec_cls) -> None:
     """Registers the off-diagonal combinations with the published classifier settings (group
     "cross", D89), the 9 published-head combinations with tuned classifier settings (group "tuned",
-    D90), and each view with TabICL at its defaults (group "cross", GPU, D102)."""
+    D90), and each view with TabICL and with TabPFN at their defaults (group "cross", GPU, D102, D103)."""
     views = _views()
     diagonal = set(PUBLISHED.values())
     for vname, view in views.items():

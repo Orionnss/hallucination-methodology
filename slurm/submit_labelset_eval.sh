@@ -2,7 +2,7 @@
 # Train and evaluate every detector on an alternative labelling (BLEURT D94, exact match D97, containment D98) for
 # runs whose generations, features and labels already exist. Per config and generator: one CPU evaluate job for
 # every CPU detector except charm+tuned (as the BLEURT runs), then one GPU job for charm+tuned (D96: its grid workers
-# are spread over the 4 GPUs) and the GPU detectors (*+tabicl, D102), then one report job per config once all
+# are spread over the 4 GPUs) and the GPU detectors (*+tabicl, *+tabpfn; D102, D103), then one report job per config once all
 # evaluate jobs are done.
 # Usage: slurm/submit_labelset_eval.sh configs/full_contains.yaml configs/full_seed1_exact.yaml ...
 set -euo pipefail
@@ -16,10 +16,10 @@ for c in "$@"; do
   tag=$(basename "$c" .yaml)
   dets=$(grep -oP '^\s*- \{name: \K[^,}]+(?=\})' "$c" | grep -v '^charm+tuned$' | sed 's/^/--detector /' | tr '\n' ' ')
   grep -q 'name: charm+tuned' "$c" && charmt=1 || charmt=0
-  # GPU job: charm+tuned (D96) and the GPU detectors (*+tabicl, D102; `--only gpu` selects them, none → no-op).
+  # GPU job: charm+tuned (D96) and the GPU detectors (*+tabicl, *+tabpfn; D102, D103; `--only gpu` selects them, none → no-op).
   gcmd=""
   [ $charmt = 1 ] && gcmd="uv run --frozen hbench evaluate -c $c --generator GEN --detector charm+tuned && "
-  grep -q '+tabicl}' "$c" && gcmd="${gcmd}uv run --frozen hbench evaluate -c $c --generator GEN $dets --only gpu && "
+  grep -qE '\+(tabicl|tabpfn)\}' "$c" && gcmd="${gcmd}uv run --frozen hbench evaluate -c $c --generator GEN $dets --only gpu && "
   deps=()
   for g in "${GENS[@]}"; do
     jc=$(sbatch --parsable -A "$ACC" -p cpu -q default -N1 -n1 -c256 --mem=480G -t 24:00:00 \

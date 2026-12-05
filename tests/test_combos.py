@@ -46,7 +46,7 @@ def test_registry_and_off_diagonal_run():
     g = resolve_grid(REGISTRY["hidden_feat+icr_mlp+tuned"], {}, n_layers=4)
     assert g["layer"] == [0, 1, 2, 3] and 5e-4 in g["lr"] and 50 in g["epochs"]
     assert resolve_grid(REGISTRY["icr_feat+pca_lr+tuned"], {}, n_layers=6)["pca_dim"] == [8, 16, 32, 64, 128, 256, 512]
-    cross = sorted(n for n, s in REGISTRY.items() if s.group == "cross" and not s.gpu)  # TabICL: test_tabicl_* (D102)
+    cross = sorted(n for n, s in REGISTRY.items() if s.group == "cross" and not s.gpu)  # TabICL, TabPFN: test_fm_* (D102, D103)
     assert cross == sorted([
         "lapeigvals_feat+icr_mlp", "lapeigvals_feat+saplma_mlp", "icr_feat+pca_lr",
         "icr_feat+saplma_mlp", "hidden_feat+pca_lr", "hidden_feat+icr_mlp",
@@ -109,19 +109,26 @@ def test_tuned_section(tmp_path):
     assert mat.loc["icr_feat", "pca_lr"] == pytest.approx(0.6 + 0.05 * 3)
 
 
-# ---------- TabICL head (D102), with a fake tabicl module: no checkpoint download, no GPU ----------
+# ---------- tabular foundation-model heads: TabICL (D102), TabPFN v2 (D103) ----------
+# Fake tabicl / tabpfn modules: no checkpoint download, no GPU.
+
+FM_HEADS = ["tabicl", "tabpfn"]
 
 
 @pytest.fixture
-def fake_tabicl(monkeypatch):
+def fake_fm(monkeypatch):
     import sys
     import types
 
     calls = []
 
-    class FakeTabICL:
+    class FakeClassifier:
         def __init__(self, **kw):
             self.kw = kw
+
+        @classmethod
+        def create_default_for_version(cls, version, **kw):  # tabpfn's constructor for a given checkpoint
+            return cls(version=version, **kw)
 
         def fit(self, X, y):
             calls.append({"fit_shape": X.shape, "dtype": X.dtype, **self.kw})
@@ -134,72 +141,85 @@ def fake_tabicl(monkeypatch):
             p1 = 1 / (1 + np.exp(-np.c_[X, np.ones(len(X))] @ self.w))
             return np.c_[1 - p1, p1]
 
-    mod = types.ModuleType("tabicl")
-    mod.TabICLClassifier = FakeTabICL
-    monkeypatch.setitem(sys.modules, "tabicl", mod)
+    tabicl = types.ModuleType("tabicl")
+    tabicl.TabICLClassifier = FakeClassifier
+    tabpfn = types.ModuleType("tabpfn")
+    tabpfn.TabPFNClassifier = FakeClassifier
+    constants = types.ModuleType("tabpfn.constants")
+    constants.ModelVersion = types.SimpleNamespace(V2="v2", V3_5="v3.5")
+    monkeypatch.setitem(sys.modules, "tabicl", tabicl)
+    monkeypatch.setitem(sys.modules, "tabpfn", tabpfn)
+    monkeypatch.setitem(sys.modules, "tabpfn.constants", constants)
     return calls
 
 
-def test_tabicl_head_pca_only_when_wide(fake_tabicl):
-    from hbench.pool.combos import _TabICL
+@pytest.mark.parametrize("head", FM_HEADS)
+def test_fm_head_pca_only_when_wide(fake_fm, head):
+    from hbench.pool.combos import HEADS
 
+    cls = HEADS[head]
     X, y = _data((48,), n=300)
-    p = _TabICL(seed=7).fit(X, y).predict_proba(X)
+    p = cls(seed=7).fit(X, y).predict_proba(X)
     assert p.shape == (300,) and np.all((p >= 0) & (p <= 1)) and np.mean(p[y == 1]) > np.mean(p[y == 0])
-    assert fake_tabicl[0]["fit_shape"] == (300, 48) and fake_tabicl[0]["random_state"] == 7 and fake_tabicl[0]["n_estimators"] == 8
-    assert fake_tabicl[0]["device"] in ("cpu", "cuda") or fake_tabicl[0]["device"].startswith("cuda:")
-    fake_tabicl.clear()
+    assert fake_fm[0]["fit_shape"] == (300, 48) and fake_fm[0]["random_state"] == 7 and fake_fm[0]["n_estimators"] == 8
+    assert fake_fm[0]["device"] in ("cpu", "cuda") or fake_fm[0]["device"].startswith("cuda:")
+    if head == "tabpfn":
+        assert fake_fm[0]["version"] == "v2"  # the v2 checkpoint, not the package default (3.5, licence-gated; D103)
+    fake_fm.clear()
     X, y = _data((600,), n=300)
-    h = _TabICL(seed=7).fit(X, y)
+    h = cls(seed=7).fit(X, y)
     h.predict_proba(X[:10])
-    assert fake_tabicl[0]["fit_shape"] == (300, 256) and fake_tabicl[0]["dtype"] == np.float32  # PCA in the training fold
-    assert fake_tabicl[1]["predict_shape"] == (10, 256)
-    fake_tabicl.clear()
-    _TabICL(seed=7).fit(*_data((600,), n=100))
-    assert fake_tabicl[0]["fit_shape"] == (100, 100)  # PCA cannot exceed the number of training rows
+    assert fake_fm[0]["fit_shape"] == (300, 256) and fake_fm[0]["dtype"] == np.float32  # PCA in the training fold
+    assert fake_fm[1]["predict_shape"] == (10, 256)
+    fake_fm.clear()
+    cls(seed=7).fit(*_data((600,), n=100))
+    assert fake_fm[0]["fit_shape"] == (100, 100)  # PCA cannot exceed the number of training rows
 
 
-def test_tabicl_registered_as_gpu_detectors(fake_tabicl):
+def test_fm_heads_registered_as_gpu_detectors(fake_fm):
     from hbench.pool.combos import GPU_MAX_JOBS, axes
     from hbench.pool.registry import REGISTRY, resolve_grid
 
-    tab = sorted(n for n in REGISTRY if "tabicl" in n)
-    assert tab == ["hidden_feat+tabicl", "icr_feat+tabicl", "lapeigvals_feat+tabicl"]  # no tuned variant
-    for n in tab:
-        s = REGISTRY[n]
-        assert s.gpu and s.group == "cross" and s.max_jobs == GPU_MAX_JOBS and axes(n)[1] == "tabicl"
-    assert not any(s.gpu for n, s in REGISTRY.items() if n not in tab)
     shapes = {"lapeigvals_feat": (3, 2, 10), "icr_feat": (6,), "hidden_feat": (4, 16)}
-    for n in tab:
-        X, y = _data(shapes[n.split("+")[0]])
-        hp = {k: v[0] for k, v in resolve_grid(REGISTRY[n], {}, n_layers=X.shape[1], X=X).items()}
-        p = REGISTRY[n].classifier(**hp, seed=0).fit(X, y).predict_proba(X)
-        assert p.shape == (len(y),), n
+    every = []
+    for head in FM_HEADS:
+        tab = sorted(n for n in REGISTRY if head in n)
+        assert tab == [f"hidden_feat+{head}", f"icr_feat+{head}", f"lapeigvals_feat+{head}"]  # no tuned variant
+        every += tab
+        for n in tab:
+            s = REGISTRY[n]
+            assert s.gpu and s.group == "cross" and s.max_jobs == GPU_MAX_JOBS and axes(n)[1] == head
+            X, y = _data(shapes[n.split("+")[0]])
+            hp = {k: v[0] for k, v in resolve_grid(s, {}, n_layers=X.shape[1], X=X).items()}
+            p = s.classifier(**hp, seed=0).fit(X, y).predict_proba(X)
+            assert p.shape == (len(y),), n
+    assert not any(s.gpu for n, s in REGISTRY.items() if n not in every)
 
 
 def test_evaluate_only_splits_cpu_and_gpu():
     from hbench.stages.evaluate import selected
 
     assert selected("icr_probe", None, "cpu") and not selected("icr_probe", None, "gpu")
-    assert selected("icr_feat+tabicl", None, "gpu") and not selected("icr_feat+tabicl", None, "cpu")
-    assert selected("icr_feat+tabicl", None, "all") and selected("icr_probe", None, "all")
-    assert not selected("icr_feat+tabicl", ["icr_probe"], "gpu")
+    for n in ("icr_feat+tabicl", "icr_feat+tabpfn"):
+        assert selected(n, None, "gpu") and not selected(n, None, "cpu") and selected(n, None, "all")
+        assert not selected(n, ["icr_probe"], "gpu")
+    assert selected("icr_probe", None, "all")
     with pytest.raises(ValueError):
         selected("icr_probe", None, "tpu")
 
 
-def test_tabicl_device_is_also_the_current_device(monkeypatch):
+def test_fm_device_is_also_the_current_device(monkeypatch):
     """On a multi-GPU node each worker uses GPU pid % n and makes it the current device (job 5532143)."""
     import os
 
     import torch
 
-    from hbench.pool.combos import _tabicl_device
+    from hbench.pool.combos import _fm_device
 
     current = []
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 4)
     monkeypatch.setattr(torch.cuda, "set_device", lambda i: current.append(i))
-    assert _tabicl_device() == f"cuda:{os.getpid() % 4}" and current == [os.getpid() % 4]
+    assert _fm_device() == f"cuda:{os.getpid() % 4}" and current == [os.getpid() % 4]
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    assert _tabicl_device() == "cpu" and len(current) == 1
+    assert _fm_device() == "cpu" and len(current) == 1
