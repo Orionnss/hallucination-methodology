@@ -114,10 +114,12 @@ def run(cfg: ExperimentCfg, generators: list[str] | None = None, datasets: list[
 
 def _run_shard(lm, shard: pd.DataFrame, pool: PoolStorage, needs: Needs, bs: int, out_device: torch.device, desc: str) -> None:
     pad = lm.tokenizer.pad_token_id
-    cuda = torch.cuda.is_available()
-    if cuda:
-        for i in range(torch.cuda.device_count()):
-            torch.cuda.reset_peak_memory_stats(i)
+    # Memory statistics only for the GPUs the model is on: with the model on the CPU, CUDA is never
+    # initialised and reset_peak_memory_stats raises "Invalid device argument" (bead hb-b5a).
+    gpus = sorted({p.device.index or 0 for p in lm.model.parameters() if p.device.type == "cuda"})
+    cuda = bool(gpus)
+    for i in gpus:
+        torch.cuda.reset_peak_memory_stats(i)
     t_pass = t_reduce = 0.0
     for start in tqdm(range(0, len(shard), bs), desc=desc, leave=False):
         rows = shard.iloc[start : start + bs]
@@ -160,7 +162,7 @@ def _run_shard(lm, shard: pd.DataFrame, pool: PoolStorage, needs: Needs, bs: int
         t_pass += t1 - t0
         t_reduce += time.perf_counter() - t1
     n_b = max(1, -(-len(shard) // bs))
-    peak = ", ".join(f"cuda:{i} {torch.cuda.max_memory_allocated(i) / 2**30:.1f}" for i in range(torch.cuda.device_count())) if cuda else "-"
+    peak = ", ".join(f"cuda:{i} {torch.cuda.max_memory_allocated(i) / 2**30:.1f}" for i in gpus) or "-"
     # Pass time includes the move to the reduce device; reduce time is the detectors' reducers.
     logger.info(f"{desc}: {n_b} batches, pass {t_pass / n_b:.2f} s/batch, reducers {t_reduce / n_b:.2f} s/batch "
                 f"on {out_device}; peak GPU memory (GiB) {peak}")
