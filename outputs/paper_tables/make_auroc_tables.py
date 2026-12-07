@@ -30,7 +30,10 @@ GROUPS = [
         ("hidden_feat+pca_lr", "Hidden feat.\\ + PCA+LR"), ("hidden_feat+icr_mlp", "Hidden feat.\\ + ICR MLP"),
         # TabICL at its defaults (D102): not a tuned variant, so in this group (bead hb-dw0)
         ("lapeigvals_feat+tabicl", "LapEigvals feat.\\ + TabICL"), ("icr_feat+tabicl", "ICR feat.\\ + TabICL"),
-        ("hidden_feat+tabicl", "Hidden feat.\\ + TabICL")]),
+        ("hidden_feat+tabicl", "Hidden feat.\\ + TabICL"),
+        # TabPFN v2 at its defaults (D103), same setup as TabICL (bead hb-tcp)
+        ("lapeigvals_feat+tabpfn", "LapEigvals feat.\\ + TabPFN"), ("icr_feat+tabpfn", "ICR feat.\\ + TabPFN"),
+        ("hidden_feat+tabpfn", "Hidden feat.\\ + TabPFN")]),
     ("Feature $\\times$ classifier grid, tuned classifiers", [
         ("lapeigvals_feat+pca_lr+tuned", "LapEigvals feat.\\ + PCA+LR"), ("lapeigvals_feat+icr_mlp+tuned", "LapEigvals feat.\\ + ICR MLP"),
         ("lapeigvals_feat+saplma_mlp+tuned", "LapEigvals feat.\\ + SAPLMA MLP"), ("icr_feat+pca_lr+tuned", "ICR feat.\\ + PCA+LR"),
@@ -75,8 +78,8 @@ def latex(t: dict, method: str) -> str:
     what, tag = CAPTIONS[method]
     L = ["\\begin{table*}[t]", "  \\centering",
          f"  \\caption{{AUROC of hallucination detectors, {what}, $n=1000$ questions per dataset. Mean $\\pm$ standard deviation "
-         "over 5 seeds (0--4); the Mean column averages the six cells within each seed first. TabICL runs at its default settings; "
-         "its inputs wider than 256 features are reduced to 256 by PCA fitted on the training fold. Best mean per column within each group in bold.}",
+         "over 5 seeds (0--4); the Mean column averages the six cells within each seed first. TabICL and TabPFN (v2) run at their default settings; "
+         "their inputs wider than 256 features are reduced to 256 by PCA fitted on the training fold. Best mean per column within each group in bold.}",
          f"  \\label{{tab:auroc-{tag}-n1000}}", "  \\resizebox{\\textwidth}{!}{%", "    \\begin{tabular}{l ccc ccc c}", "      \\toprule",
          "      & \\multicolumn{3}{c}{Gemma-3-12B-it} & \\multicolumn{3}{c}{Qwen3-14B} & \\\\",
          "      \\cmidrule(lr){2-4}\\cmidrule(lr){5-7}",
